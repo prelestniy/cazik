@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Админка</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@600;700;800&family=Unbounded:wght@800;900&display=swap">
+<style>
+  :root{--bg:#0a0a0e;--card:#14141b;--card2:#1c1c26;--line:rgba(255,255,255,.06);--text:#f4f4f7;--muted:#8b8da0;--gold:#f5c96a;--ok:#4ade9a;--bad:#ff6b7f}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  :focus{outline:none}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:700 15px/1.45 Onest,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior-y:none}
+  h1,h2,h3{font-family:Unbounded,system-ui,sans-serif;font-weight:900;margin:0;letter-spacing:-.02em}
+  button,input{font:inherit;color:inherit}
+  button{position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;border:0;background:var(--card2);border-radius:14px;padding:13px 14px;font-weight:800;cursor:pointer;transition:transform .18s cubic-bezier(.2,.8,.2,1),background .25s,color .25s,box-shadow .25s,filter .2s}
+  button:hover{filter:brightness(1.08)}
+  button:active{transform:scale(.94);filter:brightness(.92)}
+  input{width:100%;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:15px 16px;font-weight:700;transition:border-color .25s,box-shadow .25s}
+  input:focus{border-color:rgba(245,201,106,.6);box-shadow:0 0 0 4px rgba(245,201,106,.12)}
+  .ripple{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:rgba(255,255,255,.22);transform:scale(0);animation:rip .6s ease-out forwards;pointer-events:none}
+  @keyframes rip{to{transform:scale(18);opacity:0}}
+  @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  @keyframes enter{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+  @keyframes pop{0%{transform:scale(.85);opacity:.4}60%{transform:scale(1.04)}100%{transform:scale(1);opacity:1}}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+  .wrap{max-width:640px;margin:0 auto;padding:calc(env(safe-area-inset-top,0px) + 22px) 16px 48px;min-height:100vh}
+  #listView:not(.hidden),#profileView:not(.hidden){animation:enter .5s cubic-bezier(.2,.8,.2,1) backwards}
+  .head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px}
+  .title{font-size:28px}
+  .count{color:var(--muted);font-size:13px;font-weight:800}
+  .search{margin-bottom:12px}
+  .chips{display:flex;gap:8px;margin-bottom:16px}
+  .chip{padding:9px 16px;border-radius:999px;background:var(--card);color:var(--muted);font-size:13px}
+  .chip.on{background:var(--gold);color:#17120a;animation:pop .35s cubic-bezier(.2,.8,.2,1)}
+  .list{display:flex;flex-direction:column;gap:10px}
+  .item{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:15px;cursor:pointer;animation:rise .55s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--i,0) * 45ms);transition:transform .2s cubic-bezier(.2,.8,.2,1),background .25s}
+  .item:active{transform:scale(.975);background:var(--card2)}
+  .avatar{width:48px;height:48px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-family:Unbounded;font-weight:900;color:var(--gold);flex:none;font-size:18px}
+  .grow{flex:1;min-width:0}
+  .name{font-weight:800;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sub{color:var(--muted);font-size:13px;font-weight:700;margin-top:3px}
+  .bal{font-family:Unbounded;font-weight:900;font-size:17px;text-align:right;white-space:nowrap}
+  .tag{display:inline-block;font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;background:rgba(245,201,106,.14);color:var(--gold);margin-left:8px;vertical-align:3px}
+  .empty{color:var(--muted);text-align:center;padding:48px 0;font-weight:700}
+  .back{background:transparent;color:var(--muted);padding:6px 0;margin-bottom:12px;font-size:15px}
+  .hero{background:var(--card);border-radius:28px;padding:24px;margin-bottom:12px}
+  .big{font-family:Unbounded;font-weight:900;font-size:38px;color:var(--gold);letter-spacing:-.03em;margin-top:6px;font-variant-numeric:tabular-nums}
+  .who{font-size:20px;font-weight:800;margin-top:16px}
+  .idrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
+  .muted{color:var(--muted);font-weight:700;font-size:13px}
+  .copy{padding:8px 12px;font-size:12px;border-radius:12px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+  .stat{background:var(--card);border-radius:22px;padding:16px 14px}
+  .stat span{color:var(--muted);font-size:12px;font-weight:800}
+  .stat b{display:block;font-family:Unbounded;font-weight:900;font-size:19px;margin-top:6px}
+  .block{background:var(--card);border-radius:24px;padding:18px;margin-bottom:12px}
+  .block h3{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-family:Onest;font-weight:800}
+  .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .ok{background:rgba(74,222,154,.14);color:var(--ok)}
+  .bad{background:rgba(255,107,127,.14);color:var(--bad)}
+  .primary{background:var(--gold);color:#17120a}
+    .hist .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);animation:rise .5s cubic-bezier(.2,.8,.2,1) backwards}
+  .hist .row:last-child{border-bottom:0}
+  .res{font-weight:800;white-space:nowrap}
+  .res.pos{color:var(--ok)} .res.neg{color:var(--bad)} .res.zero{color:var(--muted)}
+  .danger{width:100%;background:rgba(255,107,127,.1);color:var(--bad);transition:background .3s,color .3s,transform .18s}
+  .danger.armed{background:var(--bad);color:#fff;animation:shake .4s cubic-bezier(.36,.07,.19,.97)}
+  .hidden{display:none!important}
+  #profile>*{animation:rise .6s cubic-bezier(.2,.8,.2,1) backwards}
+  #profile>:nth-child(2){animation-delay:.07s}
+  #profile>:nth-child(3){animation-delay:.14s}
+  #profile>:nth-child(4){animation-delay:.21s}
+  #profile>:nth-child(5){animation-delay:.28s}
+  #profile>:nth-child(6){animation-delay:.35s}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,160px);opacity:0;background:#23232f;padding:13px 20px;border-radius:18px;font-weight:800;transition:transform .55s cubic-bezier(.2,1.3,.3,1),opacity .3s;z-index:9;white-space:nowrap;pointer-events:none}
+  #toast.show{transform:translate(-50%,0);opacity:1}
+  #toast.err{color:var(--bad)}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="listView">
+    <div class="head"><h1 class="title">Игроки</h1><span class="count" id="count"></span></div>
+    <input class="search" id="q" placeholder="Поиск по имени или ID">
+        <div class="list" id="list"></div>
+    <button id="more" class="hidden" style="width:100%;margin-top:12px">Показать ещё</button>
+  </div>
+  <div id="profileView" class="hidden">
+    <button class="back" id="back">← Все игроки</button>
+    <div id="profile"></div>
+  </div>
+</div>
+<div id="toast"></div>
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = n => Math.floor(Number(n) || 0).toLocaleString("ru-RU").replace(/,/g, " ");
+const dt = t => t ? new Date(t).toLocaleString("ru-RU", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+const GAMES = { coinflip: "Монетка", dice: "Кубик", slots: "Слоты", mines: "Мины", roulette: "Рулетка", joker: "Джокер", blackjack: "Блэкджек", wheel: "Колесо" };
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+// подтверждение: в Telegram — родное окно, вне Telegram — обычное
+function askConfirm(text) {
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg && typeof tg.showConfirm === "function") {
+      return new Promise(resolve => tg.showConfirm(text, ok => resolve(!!ok)));
+    }
+  } catch (_) {}
+  return Promise.resolve(window.confirm(text));
+}
+
+function toast(msg, err) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "show" + (err ? " err" : "");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.className = ""), 2400);
+}
+
+const LIMIT = 20;
+const newRequestId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join("");
+
+// Все запросы идут на сервер бота. Доступ проверяет сервер по подписи Telegram (initData) и списку админов.
+async function api(method, path, body) {
+  const initData = window.Telegram?.WebApp?.initData || "";
+  if (!initData) throw new Error("Открой админку через /admin в боте");
+  const res = await fetch(path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: "tma " + initData },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok) throw new Error(data.error || "Ошибка сервера");
+  return data;
+}
+
+let filter = "", query = "", current = null;
+
+function itemHtml(u, i) {
+  return `<div class="item" style="--i:${i}" data-open="${esc(u.id)}">
+    <div class="avatar">${esc((u.name || "?").trim().charAt(0).toUpperCase())}</div>
+    <div class="grow">
+      <div class="name">${esc(u.name)}</div>
+      <div class="sub">ID ${esc(u.id)} · игр ${u.games}</div>
+    </div>
+    <div class="bal">${fmt(u.balance)} ★</div>
+  </div>`;
+}
+
+let offset = 0;
+async function loadPage(reset) {
+  if (reset) offset = 0;
+  const r = await api("GET", "/api/admin/users?" + new URLSearchParams({ q: query, filter, limit: LIMIT, offset }));
+  $("#count").textContent = r.total ? r.total + " всего" : "";
+  const html = r.items.map((u, i) => itemHtml(u, i)).join("");
+  if (reset) $("#list").innerHTML = r.items.length ? html : `<div class="empty">Никого не нашли</div>`;
+  else $("#list").insertAdjacentHTML("beforeend", html);
+  offset += r.items.length;
+  $("#more").classList.toggle("hidden", offset >= r.total);
+}
+function renderList() { return loadPage(true); }
+
+function historyHtml(h) {
+  if (!h.length) return `<div class="empty" style="padding:24px 0">Ставок пока нет</div>`;
+  return h.map(x => {
+    const diff = x.payout - x.bet;
+    const cls = x.won ? "pos" : x.push ? "zero" : "neg";
+    const txt = x.won ? "+" + fmt(diff) : x.push ? "0" : "−" + fmt(x.bet);
+    return `<div class="row"><div><div style="font-weight:800">${esc(GAMES[x.game] || x.game)}</div>
+      <div class="muted">${dt(x.at)} · ставка ${fmt(x.bet)}</div></div><span class="res ${cls}">${txt} ★</span></div>`;
+  }).join("");
+}
+
+async function openProfile(id) {
+  current = id;
+  const u = await api("GET", "/api/admin/users/" + encodeURIComponent(id));
+  const winRate = u.games ? Math.round(u.wins / u.games * 100) : 0;
+  $("#listView").classList.add("hidden");
+  $("#profileView").classList.remove("hidden");
+  window.scrollTo(0, 0);
+  $("#profile").innerHTML = `
+    <div class="hero">
+      <div class="muted">Баланс</div>
+      <div class="big">${fmt(u.balance)} ★</div>
+      <div class="who">${esc(u.name)}</div>
+      <div class="idrow"><span class="muted">ID ${esc(u.tgId)}</span><button class="copy" data-copy="${esc(u.tgId)}">Копировать</button></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span>Игр</span><b>${u.games}</b></div>
+      <div class="stat"><span>Побед</span><b>${u.wins}</b></div>
+      <div class="stat"><span>Процент</span><b>${winRate}%</b></div>
+    </div>
+    <div class="block">
+      <h3>Баланс</h3>
+      <input id="amt" type="number" inputmode="numeric" placeholder="Сумма, ★">
+      <div class="three">
+        <button class="ok" data-bal="add">Начислить</button>
+        <button class="bad" data-bal="sub">Списать</button>
+        <button data-bal="set">Установить</button>
+      </div>
+    </div>
+    <div class="block hist">
+      <h3>Последние ставки</h3>
+      ${historyHtml(u.history)}
+    </div>
+    <div class="block">
+      <h3>VIP</h3>
+      <button class="${u.vip ? "bad" : "ok"}" data-vip="${u.vip ? 0 : 1}">${u.vip ? "Снять VIP" : "Дать VIP"}</button>
+    </div>
+    <div class="block">
+      <h3>Опасная зона</h3>
+      <button class="danger" data-reset>Сбросить аккаунт</button>
+    </div>`;
+  countUp($(".big"), u.balance);
+}
+
+function showList() {
+  current = null;
+  $("#profileView").classList.add("hidden");
+  $("#listView").classList.remove("hidden");
+  window.scrollTo(0, 0);
+  renderList().catch(e => toast(e.message, true));
+}
+
+let resetTimer = null;
+function armReset(btn) {
+  btn.classList.add("armed");
+  btn.textContent = "Нажми ещё раз, чтобы сбросить";
+  clearTimeout(resetTimer);
+  resetTimer = setTimeout(disarmReset, 4000);
+}
+function disarmReset() {
+  clearTimeout(resetTimer);
+  resetTimer = null;
+  const b = document.querySelector("[data-reset]");
+  if (b) { b.classList.remove("armed"); b.textContent = "Сбросить аккаунт"; }
+}
+function countUp(el, to) {
+  if (!el) return;
+  const start = performance.now(), dur = 700;
+  const tick = now => {
+    const p = Math.min(1, (now - start) / dur);
+    const e = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(to * e) + " ★";
+    if (p < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const r = b.getBoundingClientRect();
+  const dot = document.createElement("span");
+  dot.className = "ripple";
+  dot.style.left = (e.clientX - r.left) + "px";
+  dot.style.top = (e.clientY - r.top) + "px";
+  b.appendChild(dot);
+  setTimeout(() => dot.remove(), 650);
+});
+
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-open],[data-bal],[data-reset],[data-copy],[data-vip],#back,#more");
+  if (!t) return;
+  try {
+    if (t.id === "back") return showList();
+    if (t.id === "more") return loadPage(false);
+    if (t.dataset.open !== undefined) return openProfile(t.dataset.open);
+    if (t.dataset.copy !== undefined) { await navigator.clipboard.writeText(t.dataset.copy); return toast("ID скопирован"); }
+    if (t.dataset.bal !== undefined) {
+      const raw = $("#amt").value.trim();
+      if (raw === "") return toast("Введи сумму", true);
+      const amount = Number(raw);
+      const mode = t.dataset.bal;
+      if (mode !== "set" && !(amount > 0)) return toast("Сумма должна быть больше 0", true);
+      if (mode === "set" && !(amount >= 0)) return toast("Сумма не может быть отрицательной", true);
+      if (mode === "set" && !(await askConfirm(`Установить баланс ${fmt(amount)} ★?`))) return;
+      await api("POST", `/api/admin/users/${current}/balance`, { mode, amount, request_id: newRequestId() });
+      toast("Баланс обновлён");
+      return openProfile(current);
+    }
+    if (t.dataset.vip !== undefined) {
+      await api("POST", `/api/admin/users/${current}/vip`, { vip: t.dataset.vip === "1", request_id: newRequestId() });
+      toast("VIP обновлён");
+      return openProfile(current);
+    }
+    if (t.dataset.reset !== undefined) {
+      if (!t.classList.contains("armed")) { armReset(t); return; }
+      disarmReset();
+      await api("POST", `/api/admin/users/${current}/reset`, { request_id: newRequestId() });
+      toast("Аккаунт сброшен");
+      return openProfile(current);
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+$("#q").addEventListener("input", debounce(() => { query = $("#q").value.trim(); renderList().catch(e => toast(e.message, true)); }, 250));
+
+renderList().catch(e => toast(e.message, true));
+</script>
+</body>
+</html>

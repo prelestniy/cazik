@@ -22,3 +22,6 @@ PORT: int = int(os.getenv("PORT", "3000"))
 
 # Юзернейм, куда пишет юзер за бесплатным NFT после одобрения. Если не задан — @support.
 NFT_CONTACT: str = os.getenv("NFT_CONTACT", "@support")
+
+# Публичный HTTPS-адрес сервиса (Railway-домен). Без него кнопка админки в /admin не появится.
+MINIAPP_BASE: str = os.getenv("MINIAPP_BASE_URL", "").rstrip("/")
