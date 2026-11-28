@@ -3,7 +3,7 @@
 
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import BigInteger, String, Boolean, Integer, DateTime, JSON, ForeignKey, func
+from sqlalchemy import BigInteger, String, Boolean, Integer, DateTime, JSON, ForeignKey, func, UniqueConstraint
 from datetime import datetime
 from typing import Optional
 
@@ -117,6 +117,43 @@ class NftClaim(Base):
     status: Mapped[str] = mapped_column(String(20), default="PENDING")  # PENDING / APPROVED / REJECTED / DENIED
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class GameSession(Base):
+    """Открытая многоходовая игра мини-апа (мины, блэкджек). Состояние живёт на сервере,
+    клиент видит только открытое. Одна активная сессия на игру у юзера."""
+    __tablename__ = "game_sessions"
+    __table_args__ = (UniqueConstraint("user_id", "game", name="uq_game_session_user_game"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"))
+    game: Mapped[str] = mapped_column(String(20))
+    bet: Mapped[int] = mapped_column(Integer)
+    state: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ApiRequest(Base):
+    """Идемпотентность мини-апа: повтор с тем же request_id возвращает прежний ответ, без second списания."""
+    __tablename__ = "api_requests"
+    __table_args__ = (UniqueConstraint("actor_key", "request_id", name="uq_api_request"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_key: Mapped[int] = mapped_column(BigInteger)
+    request_id: Mapped[str] = mapped_column(String(64))
+    response: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AdminLog(Base):
+    """Журнал действий админа в мини-апе: кто, что, над кем, было → стало."""
+    __tablename__ = "admin_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    admin_tg_id: Mapped[int] = mapped_column(BigInteger)
+    admin_username: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    action: Mapped[str] = mapped_column(String(50))
+    target_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    before: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    after: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 async def init_db() -> None:

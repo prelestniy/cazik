@@ -12,7 +12,8 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
-from config import BOT_TOKEN, BOT_API_ROOT, PORT
+from config import BOT_TOKEN, BOT_API_ROOT, PORT, ADMIN_USERNAMES
+import webapp
 from models import init_db, SessionMaker
 from middleware import DBMiddleware, RateLimitMiddleware, BlockMiddleware
 from handlers import router
@@ -66,7 +67,8 @@ async def main() -> None:
     dp.startup.register(on_startup)
 
     # ── Health-check HTTP server ───────────────────────────────
-    app = web.Application()
+    app = web.Application(client_max_size=16 * 1024)
+    webapp.setup(app, bot_token=BOT_TOKEN, admin_usernames=ADMIN_USERNAMES)
     app.router.add_get("/health", health)
     app.router.add_get("/",       health)
     runner = web.AppRunner(app)

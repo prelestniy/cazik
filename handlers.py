@@ -8,14 +8,14 @@ import logging
 from typing import Optional
 
 from aiogram import Router, F, Bot
-from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery
+from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery, InlineKeyboardMarkup
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import ADMIN_USERNAMES, NFT_CONTACT
+from config import ADMIN_USERNAMES, NFT_CONTACT, MINIAPP_BASE
 from models import User, SessionMaker
 from services import (
     # user
@@ -614,8 +614,14 @@ async def cmd_admin(message: Message) -> None:
     if not _is_admin(message.from_user.username if message.from_user else None):
         await message.answer("⛔ Нет доступа.")
         return
+    kb = admin_menu()
+    if MINIAPP_BASE:
+        from aiogram.types import WebAppInfo, InlineKeyboardButton
+        app_btn = InlineKeyboardButton(text="🖥 Открыть админку",
+                                       web_app=WebAppInfo(url=f"{MINIAPP_BASE}/admin-app"))
+        kb = InlineKeyboardMarkup(inline_keyboard=[[app_btn], *kb.inline_keyboard])
     await message.answer("🛠 <b>Панель администратора</b>\n\nВыберите действие:",
-                         parse_mode="HTML", reply_markup=admin_menu())
+                         parse_mode="HTML", reply_markup=kb)
 
 
 @router.callback_query(F.data == "admin:main")
