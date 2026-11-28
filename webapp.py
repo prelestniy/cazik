@@ -12,8 +12,9 @@ from typing import Any, Awaitable, Callable
 from aiohttp import web
 
 import miniapp as mp
-from miniapp_auth import AuthError, verify_init_data
+from miniapp_auth import AuthError, verify_init_data, verify_login_token
 from models import SessionMaker
+from services import get_user
 
 log = logging.getLogger(__name__)
 
@@ -72,17 +73,32 @@ def _endpoint(handler: Callable[..., Awaitable[dict]], *, bot_token: str,
     async def view(request: web.Request) -> web.Response:
         try:
             header = request.headers.get("Authorization", "")
-            if not header.startswith("tma "):
-                raise AuthError("Нет данных авторизации Telegram")
-            tg = verify_init_data(header[4:].strip(), bot_token)
+            if header.startswith("tma "):
+                # Официальный Telegram: initData подписан самим Telegram.
+                tg = verify_init_data(header[4:].strip(), bot_token)
+                token_auth = False
+            elif header.startswith("tgt "):
+                # Короткая ссылка из бота (клиенты без initData): подпись нашего бота, срок 10 минут.
+                tg = {"id": verify_login_token(header[4:].strip(), bot_token)}
+                token_auth = True
+            else:
+                raise AuthError("Нет данных авторизации")
             ctx = Ctx(tg, admin=admin)
-            if admin and ctx.username not in admins:
-                raise mp.ApiError(403, "Нет доступа")
             if not _allow(f"{bucket}:{ctx.actor}", per_sec):
                 raise mp.ApiError(429, "Слишком часто, подожди секунду")
             body = await _body(request) if request.method == "POST" else {}
             async with SessionMaker() as session, session.begin():
-                ctx.user = await mp.ensure_user(session, tg)
+                if token_auth:
+                    # Профиль не трогаем: по токену только находим уже существующего игрока.
+                    known = await get_user(session, ctx.actor)
+                    if known is None:
+                        raise AuthError("Аккаунт не найден, открой игру заново из бота")
+                    ctx.user = known
+                    ctx.username = (known.username or "").lower()
+                else:
+                    ctx.user = await mp.ensure_user(session, tg)
+                if admin and ctx.username not in admins:
+                    raise mp.ApiError(403, "Нет доступа")
                 if not admin and ctx.user.is_blocked:
                     raise mp.ApiError(403, "Аккаунт заблокирован")
                 result = await handler(session, ctx, request, body)

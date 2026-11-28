@@ -1323,15 +1323,40 @@ const ico = (name, cls = "ico") => `<svg class="${cls}" viewBox="0 0 24 24" fill
 
 /* ════════════════════════════════════════════════════════════
    ДАННЫЕ С СЕРВЕРА. Баланс, история и исходы живут на сервере бота.
-   Запросы подписываются initData из Telegram (заголовок Authorization: tma …).
+   Запросы подписываются initData из Telegram (tma …) или ссылкой входа из бота (tgt …).
    ════════════════════════════════════════════════════════════ */
+/* Вход по короткой ссылке из бота (?t=…), если Telegram не передал initData (например, в respegram).
+   Токен подписан сервером и живёт 10 минут. Убираем его из адресной строки сразу после чтения. */
+const LOGIN_LINK = (() => {
+  let token = "";
+  try {
+    const u = new URL(location.href);
+    token = u.searchParams.get("t") || "";
+    if (token) {
+      u.searchParams.delete("t");
+      history.replaceState(null, "", u.pathname + u.search + u.hash);
+      sessionStorage.setItem("cazik_login", token);
+    } else {
+      token = sessionStorage.getItem("cazik_login") || "";
+    }
+  } catch (_) {}
+  return token;
+})();
+
+function authHeader() {
+  const initData = window.Telegram?.WebApp?.initData || "";
+  if (initData) return "tma " + initData;
+  if (LOGIN_LINK) return "tgt " + LOGIN_LINK;
+  return "";
+}
+
 const API = {
   async call(method, path, body) {
-    const initData = window.Telegram?.WebApp?.initData || "";
-    if (!initData) throw new Error("Открой игру из Telegram");
+    const auth = authHeader();
+    if (!auth) throw new Error("Открой игру по ссылке из бота");
     const res = await fetch(path, {
       method,
-      headers: { "Content-Type": "application/json", Authorization: "tma " + initData },
+      headers: { "Content-Type": "application/json", Authorization: auth },
       body: body ? JSON.stringify(body) : undefined,
     });
     let data = {};
@@ -2987,7 +3012,7 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   try {
     await Store.load();
   } catch (e) {
-    document.body.innerHTML = `<div class="view" style="padding:48px 20px;text-align:center"><h2>Открой игру из Telegram</h2><p class="muted">${esc(e.message)}</p></div>`;
+    document.body.innerHTML = `<div class="view" style="padding:48px 20px;text-align:center"><h2>Открой игру из бота</h2><p class="muted">${esc(e.message)}</p></div>`;
     return;
   }
   renderBalance();

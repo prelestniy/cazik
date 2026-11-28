@@ -8,14 +8,15 @@ import logging
 from typing import Optional
 
 from aiogram import Router, F, Bot
-from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery, InlineKeyboardMarkup
+from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from config import ADMIN_USERNAMES, NFT_CONTACT, MINIAPP_BASE
+from config import ADMIN_USERNAMES, NFT_CONTACT, MINIAPP_BASE, BOT_TOKEN
+from miniapp_auth import make_login_token
 from models import User, SessionMaker
 from services import (
     # user
@@ -59,8 +60,14 @@ router = Router()
 #  HELPERS
 # ═══════════════════════════════════════════════════════
 
-def _app_url() -> str | None:
-    return f"{MINIAPP_BASE}/app" if MINIAPP_BASE else None
+def _play_enabled() -> bool:
+    """Кнопки мини-аппа показываем только при https-адресе: иначе Telegram отвечает BUTTON_URL_INVALID."""
+    return MINIAPP_BASE.startswith("https://")
+
+
+def _login_url(path: str, tg_id: int) -> str:
+    """Короткая ссылка входа: путь + ?t=<подписанный токен на 10 минут>."""
+    return f"{MINIAPP_BASE}{path}?t={make_login_token(tg_id, BOT_TOKEN)}"
 
 
 def _is_admin(username: Optional[str]) -> bool:
@@ -94,12 +101,27 @@ async def cmd_start(message: Message, db_user: User) -> None:
             f"👋 С возвращением, <b>{db_user.first_name}</b>!\n\n"
             f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
         )
-    await message.answer(text, parse_mode="HTML", reply_markup=main_menu(_app_url()))
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu(_play_enabled()))
 
 
 # ═══════════════════════════════════════════════════════
 #  MENU NAVIGATION
 # ═══════════════════════════════════════════════════════
+
+@router.callback_query(F.data == "menu:play")
+async def cb_menu_play(cq: CallbackQuery) -> None:
+    if not _play_enabled() or cq.message is None:
+        await cq.answer("Мини-апп пока не настроен", show_alert=True)
+        return
+    await cq.answer()
+    link = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎰 Открыть игру", url=_login_url("/app", cq.from_user.id)),
+    ]])
+    await cq.message.answer(
+        "🎰 <b>Игра открыта по ссылке</b>\n\n"
+        "Ссылка действует 10 минут. Когда истечёт — нажми «Играть» в меню ещё раз.",
+        parse_mode="HTML", reply_markup=link)
+
 
 @router.callback_query(F.data == "menu:main")
 async def cb_main_menu(cq: CallbackQuery, db_user: User, state: FSMContext) -> None:
@@ -110,7 +132,7 @@ async def cb_main_menu(cq: CallbackQuery, db_user: User, state: FSMContext) -> N
         f"🎰 <b>Главное меню</b>\n\n"
         f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
     )
-    await _safe_edit(cq, text, parse_mode="HTML", reply_markup=main_menu(_app_url()))
+    await _safe_edit(cq, text, parse_mode="HTML", reply_markup=main_menu(_play_enabled()))
 
 
 @router.callback_query(F.data == "menu:games")
@@ -619,10 +641,9 @@ async def cmd_admin(message: Message) -> None:
         await message.answer("⛔ Нет доступа.")
         return
     kb = admin_menu()
-    if MINIAPP_BASE:
-        from aiogram.types import WebAppInfo, InlineKeyboardButton
+    if _play_enabled():
         app_btn = InlineKeyboardButton(text="🖥 Открыть админку",
-                                       web_app=WebAppInfo(url=f"{MINIAPP_BASE}/admin-app"))
+                                       url=_login_url("/admin-app", message.from_user.id))
         kb = InlineKeyboardMarkup(inline_keyboard=[[app_btn], *kb.inline_keyboard])
     await message.answer("🛠 <b>Панель администратора</b>\n\nВыберите действие:",
                          parse_mode="HTML", reply_markup=kb)
