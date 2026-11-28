@@ -1352,6 +1352,7 @@ const Store = {
   data: null,
   async load() {
     this.data = await API.call("GET", "/api/me");
+    this.data.active ||= { mines: null, blackjack: null };
     applyConfig(this.data.config);
     return this.data;
   },
@@ -1359,6 +1360,7 @@ const Store = {
     this.data = await API.call("GET", "/api/me");
     return this.data;
   },
+  active() { return this.data.active || { mines: null, blackjack: null }; },
   save() {},  // сервер — единственный источник правды, локально ничего не храним
 };
 
@@ -1404,6 +1406,8 @@ function applyResult(game, bet, srv) {
   const won = !!srv.won;
   const push = !won && payout === bet;
   Store.data.balance = srv.balance;
+  if (game === "mines") Store.data.active.mines = null;
+  if (game === "blackjack") Store.data.active.blackjack = null;
   Store.data.stats.games += 1;
   if (won) Store.data.stats.wins += 1;
   Store.data.history.unshift({ at: Date.now(), game, bet, payout, won, push, detail: srv.result ?? "" });
@@ -1928,6 +1932,13 @@ function renderMinesBoard(ended = false) {
   $("#cash")?.addEventListener("click", cash);
   document.querySelector("[data-restart]")?.addEventListener("click", () => route("game:mines"));
 }
+function restoreMines() {
+  const a = Store.active().mines;
+  if (!a) return false;
+  minesRun = { bet: a.bet, mines: null, opened: a.opened, last: -1, count: a.count, busy: false };
+  renderMinesBoard();
+  return true;
+}
 async function startMines() {
   const [bet, err] = checkBet($("#bet").value);
   if (err) return toast(err);
@@ -1937,6 +1948,7 @@ async function startMines() {
   } catch (e) {
     toast(e.message); btn.disabled = false; return;
   }
+  Store.data.active.mines = { bet, count: minesPick, opened: [], multiplier: 1 };
   minesRun = { bet, mines: null, opened: [], last: -1, count: minesPick, busy: false };
   renderMinesBoard();
 }
@@ -1970,6 +1982,7 @@ async function openCell(i) {
     minesRun = null;
     return;
   }
+  Store.data.active.mines.opened = srv.opened;
   minesRun.busy = false;
   renderMinesBoard();
 }
@@ -2223,7 +2236,17 @@ function handValue(cards) {
 const isBJ = c => c.length === 2 && handValue(c) === 21;
 let bj = null;
 function screenBlackjack(g) { return gameShell(g, betBlock("Раздать"), { cls: "t-bj", sub: "Блэкджек платит 3:2 · дилер берёт до 17" }); }
+function syncBj(srv) {
+  Store.data.active.blackjack = srv.finished ? null
+    : { bet: bj.bet, player: bj.player, dealer: [bj.dealer[0], "?"] };
+}
 function bindBlackjack() {
+  const a = Store.active().blackjack;
+  if (a) {
+    bj = { bet: a.bet, player: a.player, dealer: [a.dealer[0], "?"] };
+    renderBj(true);
+    return;
+  }
   bindQuick();
   $("#play").onclick = async () => {
     const [bet, err] = checkBet($("#bet").value);
@@ -2233,6 +2256,7 @@ function bindBlackjack() {
       const srv = await serverPlay("blackjack", bet, {}, "deal");
       bj = { bet, player: srv.player, dealer: srv.dealer };
       if (srv.finished) return bjFinish(srv);
+      syncBj(srv);
       renderBj(true);
     } catch (e) {
       toast(e.message); btn.disabled = false;
@@ -2262,6 +2286,7 @@ function renderBj(hidden) {
       bj.player = srv.player;
       bj.dealer = srv.dealer;
       if (srv.finished) return bjFinish(srv);
+      syncBj(srv);
       renderBj(true);
     } catch (e) {
       toast(e.message);
@@ -2551,7 +2576,7 @@ function bindProfile() {}
    ════════════════════════════════════════════════════════════ */
 const GAME_SCREENS = {
   coinflip: [screenCoinflip, bindCoinflip], dice: [screenDice, bindDice], slots: [screenSlots, bindSlots],
-  mines: [screenMines, () => { bindQuick(); bindMinePick(); $("#play").onclick = startMines; }],
+  mines: [screenMines, () => { if (restoreMines()) return; bindQuick(); bindMinePick(); $("#play").onclick = startMines; }],
   roulette: [screenRoulette, bindRoulette], joker: [screenJoker, bindJoker],
   blackjack: [screenBlackjack, bindBlackjack], wheel: [screenWheel, bindWheel],
 };

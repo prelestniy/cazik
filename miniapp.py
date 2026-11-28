@@ -114,6 +114,21 @@ def check_request_id(value: Any) -> Optional[str]:
 #  ИГРОК: СОСТОЯНИЕ
 # ═══════════════════════════════════════════════════════
 
+async def active_games(session: AsyncSession, uid: int) -> dict:
+    """Открытые мины и блэкджек, чтобы интерфейс вернул игрока к ним. Чужие карты и мины не отдаём."""
+    out: dict[str, Any] = {"mines": None, "blackjack": None}
+    mines = await _get_session(session, uid, "mines")
+    if mines:
+        k = len(mines.state["opened"])
+        out["mines"] = {"bet": mines.bet, "count": mines.state["count"],
+                        "opened": mines.state["opened"], "multiplier": mines_mult(k, mines.state["count"])}
+    bj = await _get_session(session, uid, "blackjack")
+    if bj:
+        st = bj.state
+        out["blackjack"] = {"bet": bj.bet, "player": st["player"], "dealer": [st["dealer"][0], "?"]}
+    return out
+
+
 def history_row(h: GameResult) -> dict:
     push = (h.payout == h.bet) and not h.won
     return {"at": iso(h.created_at), "game": h.game_type.lower(), "bet": h.bet,
@@ -130,6 +145,7 @@ async def player_state(session: AsyncSession, user: User) -> dict:
     claims = await get_nft_claims(session, user.id)
     left = await cooldown_left(session, user.id)
     return {
+        "active": await active_games(session, user.id),
         "balance": user.balance,
         "vip": user.is_vip,
         "nft": nft_state(claims).lower(),
