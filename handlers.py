@@ -59,6 +59,10 @@ router = Router()
 #  HELPERS
 # ═══════════════════════════════════════════════════════
 
+def _app_url() -> str | None:
+    return f"{MINIAPP_BASE}/app" if MINIAPP_BASE else None
+
+
 def _is_admin(username: Optional[str]) -> bool:
     return (username or "").lower() in ADMIN_USERNAMES
 
@@ -90,7 +94,7 @@ async def cmd_start(message: Message, db_user: User) -> None:
             f"👋 С возвращением, <b>{db_user.first_name}</b>!\n\n"
             f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
         )
-    await message.answer(text, parse_mode="HTML", reply_markup=main_menu())
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu(_app_url()))
 
 
 # ═══════════════════════════════════════════════════════
@@ -106,7 +110,7 @@ async def cb_main_menu(cq: CallbackQuery, db_user: User, state: FSMContext) -> N
         f"🎰 <b>Главное меню</b>\n\n"
         f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
     )
-    await _safe_edit(cq, text, parse_mode="HTML", reply_markup=main_menu())
+    await _safe_edit(cq, text, parse_mode="HTML", reply_markup=main_menu(_app_url()))
 
 
 @router.callback_query(F.data == "menu:games")

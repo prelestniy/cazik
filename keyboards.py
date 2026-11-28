@@ -4,8 +4,12 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
-def main_menu() -> InlineKeyboardMarkup:
+def main_menu(app_url: str | None = None) -> InlineKeyboardMarkup:
+    """app_url — адрес мини-аппа игры. Без него кнопки «Играть» не будет."""
+    from aiogram.types import WebAppInfo
     b = InlineKeyboardBuilder()
+    if app_url:
+        b.button(text="🎰 Играть в мини-аппе", web_app=WebAppInfo(url=app_url))
     b.button(text="🎮 Игры",       callback_data="menu:games")
     b.button(text="👤 Профиль",    callback_data="menu:profile")
     b.button(text="📊 Статистика", callback_data="menu:stats")
@@ -15,7 +19,7 @@ def main_menu() -> InlineKeyboardMarkup:
     b.button(text="💸 Вывод",      callback_data="menu:withdraw")
     b.button(text="❓ Помощь",     callback_data="menu:help")
     b.button(text="🎁 Бесплатный NFT", callback_data="menu:nft")
-    b.adjust(2, 2, 2, 2, 1)
+    b.adjust(*( [1] if app_url else [] ), 2, 2, 2, 2, 1)
     return b.as_markup()
 
 
