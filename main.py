@@ -16,7 +16,7 @@ from config import BOT_TOKEN, BOT_API_ROOT, PORT, ADMIN_USERNAMES
 import webapp
 from models import init_db, SessionMaker
 from middleware import DBMiddleware, RateLimitMiddleware, BlockMiddleware
-from handlers import router
+from handlers import router, notify_mini_request
 from services import seed_configs, ensure_tasks, backfill_treasury
 
 logging.basicConfig(
@@ -71,7 +71,8 @@ async def main() -> None:
 
     # ── Health-check HTTP server ───────────────────────────────
     app = web.Application(client_max_size=16 * 1024)
-    webapp.setup(app, bot_token=BOT_TOKEN, admin_usernames=ADMIN_USERNAMES)
+    webapp.setup(app, bot_token=BOT_TOKEN, admin_usernames=ADMIN_USERNAMES,
+                 notify=lambda s, kind, rid: notify_mini_request(bot, s, kind, rid))
     app.router.add_get("/health", health)
     app.router.add_get("/",       health)
     runner = web.AppRunner(app)

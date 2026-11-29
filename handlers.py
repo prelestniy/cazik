@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import ADMIN_USERNAMES, NFT_CONTACT, MINIAPP_BASE, BOT_TOKEN
 from miniapp_auth import make_login_token
-from models import User, SessionMaker
+from models import User, SessionMaker, Withdrawal, NftClaim
 from services import (
     # user
     get_rank, get_leaderboard, get_transactions, find_user_admin, get_user_by_id,
@@ -1041,6 +1041,32 @@ async def _notify_admins(bot: Bot, session: AsyncSession, text: str, markup) -> 
         except Exception as exc:
             log.warning("notify admin failed admin=%s: %s", adm.telegram_id, exc)
     return sent
+
+
+async def notify_mini_request(bot: Bot, session: AsyncSession, kind: str, rid: int) -> int:
+    """Заявка из мини-аппа приходит админам тем же текстом и с теми же кнопками, что и из бота.
+    Возвращает, сколько админов получили сообщение (0 — заявку нужно откатить)."""
+    if kind == "withdraw":
+        w = await session.get(Withdrawal, rid)
+        user = await session.get(User, w.user_id)
+        text = (
+            f"💸 <b>Заявка на вывод #{w.id}</b>\n"
+            f"👤 {html.escape(fmt_username(user))} (tg: <code>{user.telegram_id}</code>)\n"
+            f"💰 Сумма: <b>{fmt_bal(w.amount)} очков</b>\n"
+            f"⭐ VIP: {'да' if user.is_vip else 'нет'}"
+        )
+        markup = withdraw_decision(w.id)
+    else:
+        claim = await session.get(NftClaim, rid)
+        user = await session.get(User, claim.user_id)
+        resubmit = len(await get_nft_claims(session, user.id)) > 1
+        text = (
+            f"🎁 <b>Заявка на бесплатный NFT #{claim.id}</b>"
+            f"{' (повторная)' if resubmit else ''}\n"
+            f"👤 {html.escape(fmt_username(user))} (tg: <code>{user.telegram_id}</code>)"
+        )
+        markup = nft_decision(claim.id, allow_deny=resubmit)
+    return await _notify_admins(bot, session, text, markup)
 
 
 def _nft_contact() -> str:

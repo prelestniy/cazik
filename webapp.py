@@ -127,7 +127,8 @@ async def _idempotent(session, ctx: Ctx, body: dict, run: Callable[[], Awaitable
 #  ИГРОК
 # ═══════════════════════════════════════════════════════
 
-def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str]) -> None:
+def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str], notify=None) -> None:
+    """notify(session, kind, rid) -> сколько админов получили заявку ('withdraw' или 'nft')."""
     admins = {u.lower().lstrip("@") for u in admin_usernames}
 
     async def h_me(session, ctx, request, body):
@@ -145,16 +146,27 @@ def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str]) -
             return await mp.play(session, user, game, action, body.get("bet"), params)
         return await _idempotent(session, ctx, body, run)
 
+    async def _announce(session, kind: str, rid: int) -> None:
+        # как в текстовом боте: если админы не получили, заявку не создаём (исключение откатит транзакцию)
+        if notify is None:
+            return
+        if await notify(session, kind, rid) == 0:
+            raise mp.ApiError(503, "Заявка не отправлена: админы недоступны. Попробуй позже.")
+
     async def h_withdraw(session, ctx, request, body):
         async def run():
             user = await mp.lock_user(session, ctx.user.id)
-            return await mp.player_withdraw(session, user, body.get("amount"))
+            res = await mp.player_withdraw(session, user, body.get("amount"))
+            await _announce(session, "withdraw", res["id"])
+            return res
         return await _idempotent(session, ctx, body, run)
 
     async def h_nft(session, ctx, request, body):
         async def run():
             user = await mp.lock_user(session, ctx.user.id)
-            return await mp.player_nft(session, user)
+            res = await mp.player_nft(session, user)
+            await _announce(session, "nft", res["id"])
+            return {"nft": res["nft"]}
         return await _idempotent(session, ctx, body, run)
 
     # ═══════════════════════════════════════════════════════
