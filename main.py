@@ -16,7 +16,7 @@ from config import BOT_TOKEN, BOT_API_ROOT, PORT, ADMIN_USERNAMES
 import webapp
 from models import init_db, SessionMaker
 from middleware import DBMiddleware, RateLimitMiddleware, BlockMiddleware
-from handlers import router, notify_mini_request
+from handlers import router, notify_mini_request, backfill_admin_requests
 from services import seed_configs, ensure_tasks, backfill_treasury
 
 logging.basicConfig(
@@ -33,6 +33,9 @@ async def on_startup(bot: Bot, **kwargs) -> None:
         await seed_configs(session)
         await ensure_tasks(session)
         moved = await backfill_treasury(session)  # до polling, иначе новые игры посчитаются дважды
+        sent_req = await backfill_admin_requests(bot, session)  # висящие заявки (в т.ч. из мини-аппа) — админам
+        if sent_req:
+            log.info("Висящие заявки разосланы админам: %d", sent_req)
         await session.commit()
         if moved:
             log.info("Казна: перенесено прошлых проигрышей %d", moved)

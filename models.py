@@ -3,7 +3,7 @@
 
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import BigInteger, String, Boolean, Integer, DateTime, JSON, ForeignKey, func, UniqueConstraint
+from sqlalchemy import BigInteger, String, Boolean, Integer, DateTime, JSON, ForeignKey, func, UniqueConstraint, Text, Index
 from datetime import datetime
 from typing import Optional
 
@@ -117,6 +117,19 @@ class NftClaim(Base):
     status: Mapped[str] = mapped_column(String(20), default="PENDING")  # PENDING / APPROVED / REJECTED / DENIED
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class AdminMessage(Base):
+    """Сообщение с заявкой, которое ушло админу. По нему после решения одного админа
+    обновляются кнопки и текст у всех остальных админов."""
+    __tablename__ = "admin_messages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(20))  # withdraw / nft
+    rid: Mapped[int] = mapped_column(Integer)      # id заявки
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    text: Mapped[str] = mapped_column(Text)        # исходный HTML карточки, к нему дописывается решение
+    __table_args__ = (Index("ix_admin_messages_request", "kind", "rid"),)
 
 
 class GameSession(Base):
