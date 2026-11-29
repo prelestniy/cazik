@@ -1100,6 +1100,19 @@ async def cb_nft_start(cq: CallbackQuery, bot: Bot, db_user: User, session: Asyn
 
 @router.callback_query(F.data.startswith("nft:"))
 async def cb_nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> None:
+    # Ошибка больше не молчит: без ответа на callback кнопка просто крутится, и админ не понимает, что случилось.
+    try:
+        await _nft_decide(cq, bot, session)
+    except Exception:
+        log.exception("nft decide failed: %s", cq.data)
+        await session.rollback()
+        try:
+            await cq.answer("⚠️ Не получилось обработать, смотри логи", show_alert=True)
+        except Exception:
+            pass
+
+
+async def _nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> None:
     if not _is_admin(cq.from_user.username):
         await cq.answer("⛔"); return
     _, action, cid_s = cq.data.split(":")
