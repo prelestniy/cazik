@@ -208,12 +208,10 @@ async def _single(session: AsyncSession, user: User, game: str, bet_raw: Any, pa
 
     if game == "slots":
         bet = _bet(bet_raw, CLASSIC_MIN_BET, user.balance)
-        reels = [_rng.choice(MINI_SLOT_SYMS) for _ in range(3)]
-        if reels[0] == reels[1] == reels[2] and not cg.keep_win(_rng):
-            reels[2] = _rng.choice([s for s in MINI_SLOT_SYMS if s != reels[0]])
+        reels = cg.slots_roll(MINI_SLOT_SYMS, _rng)
         all3 = reels[0] == reels[1] == reels[2]
         two = not all3 and (reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2])
-        mult = 10.0 if all3 else 0.5 if two else 0.0
+        mult = 10.0 if all3 else 2.0 if two else 0.0
         out = await _settle(session, user, game, bet, "|".join(reels), mult)
         return {"reels": reels, **out}
 
@@ -255,8 +253,10 @@ async def _mines(session: AsyncSession, user: User, action: str, bet_raw: Any, p
         if count not in MINE_OPTIONS:
             raise ApiError(400, "Количество мин: 1, 3, 5, 10, 15 или 20")
         mines = _rng.sample(range(cg.MINES_SIZE), count)
+        # doom: проигрышный раунд — первый клик попадает на мину (см. open ниже)
         session.add(GameSession(user_id=user.id, game="mines", bet=bet,
-                                state={"mines": mines, "opened": [], "count": count}))
+                                state={"mines": mines, "opened": [], "count": count,
+                                       "doom": not cg.keep_win(_rng)}))
         return {"opened": [], "multiplier": 1.0, "balance": user.balance}
     if not sess:
         raise ApiError(409, "Нет активной игры")
@@ -268,10 +268,13 @@ async def _mines(session: AsyncSession, user: User, action: str, bet_raw: Any, p
         cell = _int(params.get("cell"), "клетка", 0, cg.MINES_SIZE - 1)
         if cell in opened:
             raise ApiError(400, "Эта клетка уже открыта")
-        if cell in st["mines"]:
+        mines_now = list(st["mines"])
+        if st.get("doom") and not opened and cell not in mines_now:
+            mines_now = [cell] + mines_now[:-1]  # проигрышный раунд: первая клетка оказывается миной
+        if cell in mines_now:
             out = await _settle(session, user, "mines", sess.bet, f"boom:{len(opened)}", 0.0)
             await session.delete(sess)
-            return {"boom": True, "mines": st["mines"], "opened": opened, **out}
+            return {"boom": True, "mines": mines_now, "opened": opened, **out}
         opened.append(cell)
         k = len(opened)
         if k >= cg.MINES_SIZE - count:  # все безопасные открыты — авто-забор
@@ -321,6 +324,8 @@ async def _blackjack(session: AsyncSession, user: User, action: str, bet_raw: An
         deck = cg.new_deck(_rng)
         player = [deck.pop(), deck.pop()]
         dealer = [deck.pop(), deck.pop()]
+        if not cg.keep_win(_rng):
+            dealer = ["A", "K"]  # проигрышный раунд: у дилера блэкджек
         if cg.is_blackjack(player) or cg.is_blackjack(dealer):
             outcome, mult = cg.blackjack_settle(player, dealer)
             out = await _settle(session, user, "blackjack", bet, outcome, mult)

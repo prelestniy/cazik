@@ -297,18 +297,16 @@ async def play_dice(session: AsyncSession, user: User,
 
 
 async def play_slots(session: AsyncSession, user: User, bet: int) -> GameOut:
-    reels = [random.choice(SLOT_SYMS) for _ in range(3)]
-    if reels[0] == reels[1] == reels[2] and not cg.keep_win(random):
-        reels[2] = random.choice([s for s in SLOT_SYMS if s != reels[0]])
+    reels = cg.slots_roll(SLOT_SYMS, random)
     all3 = reels[0] == reels[1] == reels[2]
     two  = not all3 and (reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2])
     if all3:
         mult = 10.0 * _vip(user)
     elif two:
-        mult = 0.5 * _vip(user)  # два одинаковых — возврат половины, это проигрыш
+        mult = 2.0 * _vip(user)
     else:
         mult = 0.0
-    won = all3
+    won = all3 or two
     payout = int(bet * mult)
     out = await _commit_game(session, user, "SLOTS", bet, "|".join(reels), payout, won)
     out.reels = reels

@@ -20,6 +20,22 @@ WIN_KEEP = 0.85
 def keep_win(rng=random) -> bool:
     return rng.random() < WIN_KEEP
 
+
+# СЛОТЫ: два одинаковых выпадают примерно в 56% случаев. Оставляем их с вероятностью SLOTS_KEEP_TWO
+# (итого около 15%). Иначе барабаны перекручиваются так, чтобы все три символа были разными.
+SLOTS_KEEP_TWO = 0.27
+
+
+def slots_roll(syms: list[str], rng=random) -> list[str]:
+    reels = [rng.choice(syms) for _ in range(3)]
+    all3 = reels[0] == reels[1] == reels[2]
+    two = not all3 and (reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2])
+    if all3 and not keep_win(rng):
+        reels = rng.sample(syms, 3)
+    elif two and rng.random() >= SLOTS_KEEP_TWO:
+        reels = rng.sample(syms, 3)
+    return reels
+
 # ═══════════════════════════════════════════════════════
 #  МИНЫ
 # ═══════════════════════════════════════════════════════
