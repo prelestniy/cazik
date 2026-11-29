@@ -41,11 +41,18 @@ class WheelSt(StatesGroup):
     bet = State()
 
 
+class PromoSt(StatesGroup):
+    code = State()      # игрок вводит промокод
+
+
 class AdminSt(StatesGroup):
     find_user    = State()
     broadcast    = State()
     grant_amount = State()
     deduct_amount = State()
+    promo_amount = State()
+    promo_uses   = State()
+    promo_code   = State()
 
     # stores target uid between steps
     target_uid: int = 0

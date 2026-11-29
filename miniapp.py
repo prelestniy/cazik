@@ -12,6 +12,7 @@ from sqlalchemy import select, func, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import casino_games as cg
+from services import fmt_stars, stars_word
 from config import NFT_CONTACT
 from models import User, GameResult, Withdrawal, NftClaim, GameSession, ApiRequest, AdminLog, Treasury
 from services import TREASURY_ID, treasury_balance
@@ -67,7 +68,7 @@ def _int(value: Any, name: str, lo: int, hi: int) -> int:
 def _bet(value: Any, min_bet: int, balance: int) -> int:
     bet = _int(value, "ставка", min_bet, MAX_BALANCE)
     if bet > balance:
-        raise ApiError(400, "Недостаточно очков")
+        raise ApiError(400, "Недостаточно звёзд")
     return bet
 
 
