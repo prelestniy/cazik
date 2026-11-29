@@ -374,10 +374,10 @@ async def player_withdraw(session: AsyncSession, user: User, amount: Any) -> dic
 
 async def player_nft(session: AsyncSession, user: User) -> dict:
     try:
-        await create_nft_claim(session, user.id)
+        claim = await create_nft_claim(session, user.id)
     except ValueError as exc:
         raise ApiError(400, str(exc))
-    return {"nft": "pending"}
+    return {"nft": "pending", "id": claim.id}
 
 
 # ═══════════════════════════════════════════════════════
