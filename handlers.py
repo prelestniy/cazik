@@ -47,7 +47,7 @@ from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, Ro
 from keyboards import mines_board, roulette_kinds, bj_actions
 from services import settle_game, calc_payout
 from casino_games import (
-    mines_place, mines_multiplier, MINES_SAFE, roulette_spin_for, roulette_win, RED_NUMBERS,
+    mines_place, mines_multiplier, MINES_SAFE, roulette_spin_for, roulette_win, RED_NUMBERS, keep_win,
     joker_draw_for, joker_multiplier, new_deck, hand_value, is_blackjack, blackjack_settle,
     dealer_play, wheel_spin,
 )
@@ -151,7 +151,7 @@ async def cb_help(cq: CallbackQuery) -> None:
         "🪙 <b>Монетка</b> — угадай орёл/решка. Победа ×1.8\n"
         "🎲 <b>Кубик</b> — угадай точное число: ×5. Соседнее число — проигрыш\n"
         "🎰 <b>Слоты</b> — три одинаковых: ×10\n"
-        "   Два одинаковых: возврат ×0.5\n\n"
+        "   Два одинаковых: ×2\n\n"
         "⭐ VIP-статус: минимальный вывод 1000 очков вместо 2000\n"
         "📋 Задания обновляются каждый день в 00:00 UTC"
     )
@@ -575,7 +575,7 @@ async def cb_slots_start(cq: CallbackQuery, db_user: User, session: AsyncSession
         f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
         f"📌 Ставка: от {mn} очков, без максимума\n"
         f"🏆 Три одинаковых: ×10\n"
-        f"🎯 Два одинаковых: возврат ×0.5\n\n"
+        f"🎯 Два одинаковых: ×2\n\n"
         f"Введи сумму ставки:"
     )
     await state.set_state(SlotsSt.bet)
@@ -1274,7 +1274,7 @@ async def msg_mines_bet(message: Message, db_user: User, state: FSMContext) -> N
         await message.answer(err)
         return
     await state.set_state(MinesSt.playing)
-    await state.update_data(bet=bet, mines=mines_place(), opened=[])
+    await state.update_data(bet=bet, mines=mines_place(), opened=[], doom=not keep_win())
     await message.answer(_mines_text(bet, [], db_user), parse_mode="HTML",
                          reply_markup=mines_board([], None, None))
 
@@ -1290,6 +1290,7 @@ async def cb_mines_play(cq: CallbackQuery, db_user: User, session: AsyncSession,
         return
     data = await state.get_data()
     bet, mines, opened = data["bet"], data["mines"], list(data["opened"])
+    doom = data.get("doom", False)
 
     if parts[1] == "cash":
         if not opened:
@@ -1304,6 +1305,9 @@ async def cb_mines_play(cq: CallbackQuery, db_user: User, session: AsyncSession,
         await cq.answer()
         return
     await cq.answer()
+    if doom and not opened and i not in mines:
+        mines = [i] + mines[:-1]  # проигрышный раунд: первая клетка оказывается миной
+        await state.update_data(mines=mines, doom=False)
     if i in mines:
         await _mines_end(cq, session, db_user, state, bet, opened, mines, win=False)
         return
@@ -1440,7 +1444,9 @@ async def msg_bj_bet(message: Message, db_user: User, session: AsyncSession, sta
     deck = new_deck()
     player = [deck.pop(), deck.pop()]
     dealer = [deck.pop(), deck.pop()]
-    if is_blackjack(player):  # натуральный блэкджек — сразу расчёт
+    if not keep_win():
+        dealer = ["A", "K"]  # проигрышный раунд: у дилера блэкджек
+    if is_blackjack(player) or is_blackjack(dealer):  # натуральный блэкджек — сразу расчёт
         outcome, mult = blackjack_settle(player, dealer)
         await state.clear()
         text = await _settle_report(session, db_user, bet, "BLACKJACK", mult, outcome,

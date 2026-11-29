@@ -1611,7 +1611,7 @@ function bindCoinflip() {
     res.classList.add("show");
     const r = applyResult("coinflip", bet, srv);
     resultBox(`${outcomeIcon(r.won, r.push)}<span>${r.won
-      ? `Победа. +${money(r.payout - bet)}` : `Проигрыш. −${money(bet)}`}</span>`, r.won ? "win" : "lose");
+      ? `Победа. +${money(r.payout - bet)}` : `Проигрыш. −${money(bet - (r.payout || 0))}`}</span>`, r.won ? "win" : "lose");
     btn.disabled = false;
   };
 }
@@ -1794,7 +1794,7 @@ function bindDice() {
     const exact = roll === diceGuess, adj = !exact && Math.abs(roll - diceGuess) === 1;
     const r = applyResult("dice", bet, srv);
     const txt = exact ? "Точное попадание" : adj ? "Соседнее число" : "Промах";
-    resultBox(`${outcomeIcon(r.won, r.push)}<span>${txt}. ${r.won ? "+" + money(r.payout - bet) : "−" + money(bet)}</span>`, r.won ? "win" : "lose");
+    resultBox(`${outcomeIcon(r.won, r.push)}<span>${txt}. ${r.won ? "+" + money(r.payout - bet) : "−" + money(bet - (r.payout || 0))}</span>`, r.won ? "win" : "lose");
     btn.disabled = false;
   };
 }
@@ -1899,7 +1899,7 @@ function bindSlots() {
     const two = !all3 && (reels[0] === reels[1] || reels[1] === reels[2] || reels[0] === reels[2]);
     const r = applyResult("slots", bet, srv);
     const label = all3 ? "Джекпот" : two ? "Два одинаковых" : "Не повезло";
-    resultBox(`${outcomeIcon(r.won, r.push)}<span>${label}. ${r.won ? "+" + money(r.payout - bet) : "−" + money(bet)}</span>`, r.won ? "win" : "lose");
+    resultBox(`${outcomeIcon(r.won, r.push)}<span>${label}. ${r.won ? "+" + money(r.payout - bet) : "−" + money(bet - (r.payout || 0))}</span>`, r.won ? "win" : "lose");
     btn.disabled = false;
   };
 }
@@ -2209,7 +2209,7 @@ function bindRoulette() {
     roulDisc = to % 360;
     drawRoulette(cv, roulDisc, 0);
     const r = applyResult("roulette", bet, srv);
-    resultBox(`<span class="big" style="font-size:22px;margin:0">${spin}</span><span>${r.won ? "Выиграл. +" + money(r.payout - bet) : "Проигрыш. −" + money(bet)}</span>`,
+    resultBox(`<span class="big" style="font-size:22px;margin:0">${spin}</span><span>${r.won ? "Выиграл. +" + money(r.payout - bet) : "Проигрыш. −" + money(bet - (r.payout || 0))}</span>`,
       r.won ? "win" : "lose");
     btn.disabled = false;
   };
@@ -2245,7 +2245,7 @@ function bindJoker() {
     await wait(950);
     $("#c3").classList.add(mult ? "win" : "lose");
     const r = applyResult("joker", bet, srv);
-    resultBox(`${outcomeIcon(r.won, r.push)}<span>${r.won ? `×${mult}. +${money(r.payout - bet)}` : `Проигрыш. −${money(bet)}`}</span>`, r.won ? "win" : "lose");
+    resultBox(`${outcomeIcon(r.won, r.push)}<span>${r.won ? `×${mult}. +${money(r.payout - bet)}` : `Проигрыш. −${money(bet - (r.payout || 0))}`}</span>`, r.won ? "win" : "lose");
     btn.disabled = false;
   };
 }
@@ -2330,7 +2330,7 @@ function bjFinish(srv) {
   renderBj(false);
   bj = null;
   resultBox(`${outcomeIcon(r.won, r.push)}<span>${names[srv.outcome]}. ${r.won ? "+" + money(r.payout - bet)
-    : r.push ? "Ставка возвращена" : "−" + money(bet)}</span>`, r.won ? "win" : "lose");
+    : r.push ? "Ставка возвращена" : "−" + money(bet - (r.payout || 0))}</span>`, r.won ? "win" : "lose");
 }
 
 /* ─── Колесо фортуны ─── */
@@ -2482,7 +2482,7 @@ function bindWheel() {
     wheelRot = to % 360;
     drawWheel(cv, wheelRot);
     const r = applyResult("wheel", bet, srv);
-    resultBox(`${outcomeIcon(r.won, r.push)}<span>×${mult}. ${r.push ? "Возврат ставки" : r.won ? "+" + money(r.payout - bet) : "−" + money(bet)}</span>`,
+    resultBox(`${outcomeIcon(r.won, r.push)}<span>×${mult}. ${r.push ? "Возврат ставки" : r.won ? "+" + money(r.payout - bet) : "−" + money(bet - (r.payout || 0))}</span>`,
       r.won ? "win" : r.push ? "" : "lose");
     btn.disabled = false;
   };
@@ -2589,7 +2589,7 @@ screens.profile = () => {
         ${d.history.length
           ? `<ul class="list">${d.history.slice(0, 12).map(h => `
               <li><span>${esc(h.game)} <span class="muted">· ${money(h.bet)}</span></span>
-              <span class="tag ${h.won ? "on" : ""}">${h.won ? "+" + money(h.payout - h.bet) : h.push ? "возврат" : "−" + money(h.bet)}</span></li>`).join("")}</ul>`
+              <span class="tag ${h.won ? "on" : ""}">${h.won ? "+" + money(h.payout - h.bet) : h.push ? "возврат" : "−" + money(h.bet - h.payout)}</span></li>`).join("")}</ul>`
           : `<div class="muted">Пока нет ставок</div>`}
       </div>
     </div>`;
@@ -2921,7 +2921,7 @@ function notifyResult(game, bet, r) {
   const gname = (GAMES.find(g => g.id === game) || {}).name || "";
   if (r.push) return notify({ kind: "push", title: "Возврат ставки", sub: gname, icon: ico("hit") });
   if (r.won) return notify({ kind: "win", title: `+${money(r.payout - bet)}`, sub: `Выигрыш · ${gname}`, icon: ico("check") });
-  notify({ kind: "lose", title: `−${money(bet)}`, sub: `Проигрыш · ${gname}`, icon: ico("x") });
+  notify({ kind: "lose", title: `−${money(bet - (r.payout || 0))}`, sub: `Проигрыш · ${gname}`, icon: ico("x") });
 }
 function notify({ kind, title, sub, icon }) {
   let box = document.getElementById("notes");
