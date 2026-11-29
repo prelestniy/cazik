@@ -17,7 +17,7 @@ import webapp
 from models import init_db, SessionMaker
 from middleware import DBMiddleware, RateLimitMiddleware, BlockMiddleware
 from handlers import router
-from services import seed_configs, ensure_tasks
+from services import seed_configs, ensure_tasks, backfill_treasury
 
 logging.basicConfig(
     level=logging.INFO,
@@ -32,7 +32,10 @@ async def on_startup(bot: Bot, **kwargs) -> None:
     async with SessionMaker() as session:
         await seed_configs(session)
         await ensure_tasks(session)
+        moved = await backfill_treasury(session)  # до polling, иначе новые игры посчитаются дважды
         await session.commit()
+        if moved:
+            log.info("Казна: перенесено прошлых проигрышей %d", moved)
     info = await bot.get_me()
     log.info("Bot @%s (id=%d) is up — API root: %s", info.username, info.id, BOT_API_ROOT)
 

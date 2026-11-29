@@ -57,6 +57,9 @@
   .stat span{color:var(--muted);font-size:12px;font-weight:800}
   .stat b{display:block;font-family:Unbounded;font-weight:900;font-size:19px;margin-top:6px}
   .block{background:var(--card);border-radius:24px;padding:18px;margin-bottom:12px}
+  .treasury .tr-bal{font-family:Unbounded;font-weight:900;font-size:26px;color:var(--gold)}
+  .treasury .tr-row{display:flex;gap:10px;margin-top:12px}
+  .treasury .tr-row input{flex:1}
   .block h3{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-family:Onest;font-weight:800}
   .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
   .ok{background:rgba(74,222,154,.14);color:var(--ok)}
@@ -85,6 +88,11 @@
 <div class="wrap">
   <div id="listView">
     <div class="head"><h1 class="title">Игроки</h1><span class="count" id="count"></span></div>
+    <div class="block treasury">
+      <h3>Казна бота</h3>
+      <div class="tr-bal"><span id="trBal">—</span> ★</div>
+      <div class="tr-row"><input id="trAmt" type="number" inputmode="numeric" placeholder="Сумма, ★"><button id="trOut" class="ok">Вывести</button></div>
+    </div>
     <input class="search" id="q" placeholder="Поиск по имени или ID">
         <div class="list" id="list"></div>
     <button id="more" class="hidden" style="width:100%;margin-top:12px">Показать ещё</button>
@@ -290,11 +298,20 @@ document.addEventListener("pointerdown", e => {
 });
 
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-open],[data-bal],[data-reset],[data-copy],[data-vip],#back,#more");
+  const t = e.target.closest("[data-open],[data-bal],[data-reset],[data-copy],[data-vip],#back,#more,#trOut");
   if (!t) return;
   try {
     if (t.id === "back") return showList();
     if (t.id === "more") return loadPage(false);
+    if (t.id === "trOut") {
+      const amount = Math.floor(Number($("#trAmt").value));
+      if (!(amount > 0)) return toast("Сумма должна быть больше 0", true);
+      if (!(await askConfirm(`Вывести ${fmt(amount)} ★ из казны?`))) return;
+      await api("POST", "/api/admin/treasury/withdraw", { amount, request_id: newRequestId() });
+      $("#trAmt").value = "";
+      toast("Выведено из казны");
+      return loadTreasury();
+    }
     if (t.dataset.open !== undefined) return openProfile(t.dataset.open);
     if (t.dataset.copy !== undefined) { await navigator.clipboard.writeText(t.dataset.copy); return toast("ID скопирован"); }
     if (t.dataset.bal !== undefined) {
@@ -328,7 +345,13 @@ document.addEventListener("click", async e => {
 
 $("#q").addEventListener("input", debounce(() => { query = $("#q").value.trim(); renderList().catch(e => toast(e.message, true)); }, 250));
 
+async function loadTreasury() {
+  const t = await api("GET", "/api/admin/treasury");
+  $("#trBal").textContent = fmt(t.balance);
+}
+
 renderList().catch(e => toast(e.message, true));
+loadTreasury().catch(e => toast(e.message, true));
 </script>
 </body>
 </html>

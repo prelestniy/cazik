@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import casino_games as cg
 from config import NFT_CONTACT
-from models import User, GameResult, Withdrawal, NftClaim, GameSession, ApiRequest, AdminLog
+from models import User, GameResult, Withdrawal, NftClaim, GameSession, ApiRequest, AdminLog, Treasury
+from services import TREASURY_ID, treasury_balance
 from services import (
     WITHDRAW_MIN, WITHDRAW_MIN_VIP, WITHDRAW_COOLDOWN, VIP_MULT,
     upsert_user, get_user_by_id, settle_game, create_withdrawal, decide_withdrawal,
@@ -482,6 +483,25 @@ async def admin_vip(session: AsyncSession, admin_tg: int, admin_username: Option
     user.is_vip = vip
     await _log(session, admin_tg, admin_username, "vip", uid, before, vip)
     return {"vip": vip}
+
+
+async def admin_treasury(session: AsyncSession) -> dict:
+    return {"balance": await treasury_balance(session)}
+
+
+async def admin_treasury_withdraw(session: AsyncSession, admin_tg: int, admin_username: Optional[str],
+                                  amount: Any) -> dict:
+    amt = _int(amount, "сумма", 1, MAX_BALANCE)
+    row = (await session.execute(select(Treasury).where(Treasury.id == TREASURY_ID)
+                                 .with_for_update())).scalar_one_or_none()
+    if row is None:
+        raise ApiError(409, "Казна ещё не создана, перезапусти бота")
+    if amt > row.balance:
+        raise ApiError(409, "В казне меньше, чем сумма вывода")
+    before = row.balance
+    row.balance -= amt
+    await _log(session, admin_tg, admin_username, "treasury_withdraw", None, before, row.balance)
+    return {"balance": int(row.balance)}
 
 
 async def admin_reset(session: AsyncSession, admin_tg: int, admin_username: Optional[str],
