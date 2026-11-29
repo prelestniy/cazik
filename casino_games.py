@@ -4,7 +4,7 @@
 
 ОБЩЕЕ:
   - ставка на новые игры от 100, без максимума (проверка в handlers._check_bet);
-  - VIP даёт +5% к выигрышу (services.calc_payout), к возврату ставки и проигрышу не применяется;
+  - VIP не меняет выплаты и шансы, только минимальный вывод (services.WITHDRAW_MIN_VIP);
   - ставка списывается при расчёте, а не при старте (для мин и блэкджека на время игры баланс не трогается).
 """
 from __future__ import annotations
@@ -12,16 +12,24 @@ from __future__ import annotations
 import random
 from math import comb
 
+# ШАНС ВЫИГРЫША: выигрышный исход, который выбрали, остаётся выигрышным с вероятностью WIN_KEEP.
+# Иначе результат заменяется проигрышным, и игрок видит проигрыш честно (картинка и выплата сходятся).
+WIN_KEEP = 0.85
+
+
+def keep_win(rng=random) -> bool:
+    return rng.random() < WIN_KEEP
+
 # ═══════════════════════════════════════════════════════
 #  МИНЫ
 # ═══════════════════════════════════════════════════════
-# Поле 5×5 (25 клеток), 3 мины. Открываешь клетки: каждая безопасная поднимает множитель.
+# Поле 5×5 (25 клеток), 4 мины. Открываешь клетки: каждая безопасная поднимает множитель.
 # Забрать выигрыш можно в любой момент. На мине ставка сгорает.
-# Множитель после k безопасных клеток: C(25,k) / C(22,k) * EDGE — честный коэффициент с преимуществом казино.
-# ДОПУЩЕНИЕ: EDGE = 0.97 (3% преимущество казино). Открыты все 22 безопасные клетки — авто-забор.
+# Множитель после k безопасных клеток: C(25,k) / C(21,k) * EDGE — честный коэффициент с преимуществом казино.
+# ДОПУЩЕНИЕ: EDGE = 0.97 (3% преимущество казино). Открыты все 21 безопасные клетка — авто-забор.
 
 MINES_SIZE = 25
-MINES_COUNT = 3
+MINES_COUNT = 4
 MINES_SAFE = MINES_SIZE - MINES_COUNT
 MINES_EDGE = 0.97
 
@@ -48,6 +56,15 @@ RED_NUMBERS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36
 
 def roulette_spin(rng=random) -> int:
     return rng.randint(0, 36)
+
+
+def roulette_spin_for(kind: str, pick: int | None, rng=random) -> int:
+    """Выпавшее число с учётом WIN_KEEP: если выпал выигрыш, он может стать проигрышным."""
+    spin = rng.randint(0, 36)
+    if roulette_win(kind, pick, spin)[0] and not keep_win(rng):
+        losing = [n for n in range(37) if not roulette_win(kind, pick, n)[0]]
+        spin = rng.choice(losing)
+    return spin
 
 
 def roulette_win(kind: str, pick: int | None, spin: int) -> tuple[bool, float]:
@@ -85,6 +102,13 @@ HIGH_RANKS = {"J", "Q", "K", "A"}
 def joker_draw(rng=random) -> str:
     deck = [r for r in JOKER_RANKS for _ in range(4)] + ["JOKER"]
     return rng.choice(deck)
+
+
+def joker_draw_for(rng=random) -> str:
+    card = joker_draw(rng)
+    if joker_multiplier(card) > 0 and not keep_win(rng):
+        card = rng.choice([r for r in JOKER_RANKS if r not in HIGH_RANKS])
+    return card
 
 
 def joker_multiplier(card: str) -> float:
@@ -174,4 +198,7 @@ WHEEL_SECTORS: list[tuple[float, float]] = [
 def wheel_spin(rng=random) -> float:
     mults = [m for m, _ in WHEEL_SECTORS]
     weights = [w for _, w in WHEEL_SECTORS]
-    return rng.choices(mults, weights=weights, k=1)[0]
+    m = rng.choices(mults, weights=weights, k=1)[0]
+    if m > 0 and not keep_win(rng):
+        return 0.0
+    return m

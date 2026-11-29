@@ -47,8 +47,8 @@ from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, Ro
 from keyboards import mines_board, roulette_kinds, bj_actions
 from services import settle_game, calc_payout
 from casino_games import (
-    mines_place, mines_multiplier, MINES_SAFE, roulette_spin, roulette_win, RED_NUMBERS,
-    joker_draw, joker_multiplier, new_deck, hand_value, is_blackjack, blackjack_settle,
+    mines_place, mines_multiplier, MINES_SAFE, roulette_spin_for, roulette_win, RED_NUMBERS,
+    joker_draw_for, joker_multiplier, new_deck, hand_value, is_blackjack, blackjack_settle,
     dealer_play, wheel_spin,
 )
 
@@ -96,7 +96,7 @@ async def cmd_start(message: Message, db_user: User) -> None:
             f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>"
         )
     else:
-        vip_line = "\n⭐ VIP-статус активен (+5% к выигрышам)" if db_user.is_vip else ""
+        vip_line = "\n⭐ VIP-статус активен: минимальный вывод 1000 очков" if db_user.is_vip else ""
         text = (
             f"👋 С возвращением, <b>{db_user.first_name}</b>!\n\n"
             f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
@@ -148,12 +148,11 @@ async def cb_help(cq: CallbackQuery) -> None:
     await cq.answer()
     text = (
         "❓ <b>Помощь</b>\n\n"
-        "🪙 <b>Монетка</b> — угадай орёл/решка. Победа ×2 (VIP ×2.1)\n"
-        "🎲 <b>Кубик</b> — угадай точное число: ×5 (VIP ×5.25)\n"
-        "   Соседнее число: ×1 (VIP ×1.05)\n"
-        "🎰 <b>Слоты</b> — три одинаковых: ×10 (VIP ×10.5)\n"
-        "   Два одинаковых: ×2 (VIP ×2.1)\n\n"
-        "⭐ VIP-статус даёт +5% к каждому выигрышу\n"
+        "🪙 <b>Монетка</b> — угадай орёл/решка. Победа ×1.8\n"
+        "🎲 <b>Кубик</b> — угадай точное число: ×5. Соседнее число — проигрыш\n"
+        "🎰 <b>Слоты</b> — три одинаковых: ×10\n"
+        "   Два одинаковых: возврат ×0.5\n\n"
+        "⭐ VIP-статус: минимальный вывод 1000 очков вместо 2000\n"
         "📋 Задания обновляются каждый день в 00:00 UTC"
     )
     await _safe_edit(cq, text, parse_mode="HTML", reply_markup=back_main())
@@ -344,7 +343,7 @@ async def cb_buy_item(cq: CallbackQuery, bot: Bot) -> None:
     item = get_shop_item(item_id)
     if not item:
         return
-    desc = "VIP-статус: +5% к каждому выигрышу" if item["is_vip"] else f"{item['points']} виртуальных очков"
+    desc = "VIP-статус: вывод от 1000 очков" if item["is_vip"] else f"{item['points']} виртуальных очков"
     await bot.send_invoice(
         chat_id=cq.from_user.id,
         title=item["title"],
@@ -378,7 +377,7 @@ async def on_payment(message: Message, db_user: User, session: AsyncSession) -> 
         await message.answer("✅ Платёж уже обработан ранее.")
         return
     if item["is_vip"]:
-        text = "⭐ <b>VIP-статус активирован!</b>\n\nТеперь вы получаете +5% к каждому выигрышу."
+        text = "⭐ <b>VIP-статус активирован!</b>\n\nТеперь минимальный вывод — 1000 очков."
     else:
         text = (
             f"✅ <b>Успешная покупка!</b>\n\n"
@@ -401,7 +400,7 @@ async def cb_coinflip_start(cq: CallbackQuery, db_user: User, session: AsyncSess
         f"🪙 <b>Монетка</b>\n\n"
         f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
         f"📌 Ставка: от {mn} очков, без максимума\n"
-        f"🏆 Победа: ×{'2.1' if db_user.is_vip else '2'}\n\n"
+        f"🏆 Победа: ×1.8\n\n"
         f"Введи сумму ставки:"
     )
     await state.set_state(CoinflipSt.bet)
@@ -489,8 +488,8 @@ async def cb_dice_start(cq: CallbackQuery, db_user: User, session: AsyncSession,
         f"🎲 <b>Кубик</b>\n\n"
         f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
         f"📌 Ставка: от {mn} очков, без максимума\n"
-        f"🏆 Точное попадание: ×{'5.25' if db_user.is_vip else '5'}\n"
-        f"🎯 Соседнее число (±1): ×{'1.05' if db_user.is_vip else '1'}\n\n"
+        f"🏆 Точное попадание: ×5\n"
+        f"🎯 Соседнее число (±1): проигрыш\n\n"
         f"Введи сумму ставки:"
     )
     await state.set_state(DiceSt.bet)
@@ -575,8 +574,8 @@ async def cb_slots_start(cq: CallbackQuery, db_user: User, session: AsyncSession
         f"🎰 <b>Слоты</b>\n\n"
         f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
         f"📌 Ставка: от {mn} очков, без максимума\n"
-        f"🏆 Три одинаковых: ×{'10.5' if db_user.is_vip else '10'}\n"
-        f"🎯 Два одинаковых: ×{'2.1' if db_user.is_vip else '2'}\n\n"
+        f"🏆 Три одинаковых: ×10\n"
+        f"🎯 Два одинаковых: возврат ×0.5\n\n"
         f"Введи сумму ставки:"
     )
     await state.set_state(SlotsSt.bet)
@@ -1188,7 +1187,7 @@ async def _nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> Non
 NEW_MIN_BET = 100
 
 RULES = {
-    "mines": "Поле 5×5, 3 мины. Открывай клетки: каждая безопасная поднимает множитель. "
+    "mines": "Поле 5×5, 4 мины. Открывай клетки: каждая безопасная поднимает множитель. "
              "Забрать можно в любой момент. На мине ставка сгорает.",
     "roulette": "Числа 0–36. Цвет или чётное/нечётное ×2, конкретное число ×36. "
                 "0 зелёный: на цвет и чётность ставка проигрывает.",
@@ -1345,7 +1344,7 @@ async def _mines_end(cq: CallbackQuery, session: AsyncSession, db_user: User, st
 
 async def _roulette_play(session: AsyncSession, db_user: User, bet: int, kind: str,
                          pick: Optional[int]) -> str:
-    spin = roulette_spin()
+    spin = roulette_spin_for(kind, pick)
     _, mult = roulette_win(kind, pick, spin)
     color = "🟢" if spin == 0 else ("🔴" if spin in RED_NUMBERS else "⚫")
     return await _settle_report(session, db_user, bet, "ROULETTE", mult, f"{spin}:{kind}",
@@ -1411,7 +1410,7 @@ async def msg_joker_bet(message: Message, db_user: User, session: AsyncSession, 
     if err:
         await message.answer(err)
         return
-    card = joker_draw()
+    card = joker_draw_for()
     mult = joker_multiplier(card)
     await state.clear()
     text = await _settle_report(session, db_user, bet, "JOKER", mult, card,
