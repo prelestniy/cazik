@@ -334,9 +334,17 @@ async def top_game_type(session: AsyncSession) -> str:
 # ═══════════════════════════════════════════════════════
 
 async def log_event(session: AsyncSession, event_type: str,
-                    user_id: Optional[int] = None, payload: Optional[dict] = None) -> None:
-    session.add(SystemEvent(event_type=event_type,
-                            user_id=user_id, payload=payload or {}))
+                    actor_tg: Optional[int] = None, payload: Optional[dict] = None) -> None:
+    """actor_tg — Telegram ID того, кто совершил действие.
+    В system_events кладём внутренний users.id: поле ссылается на users.id,
+    а передавать туда Telegram ID нельзя (нарушение FK, админские действия падали)."""
+    uid = None
+    data = dict(payload or {})
+    if actor_tg is not None:
+        r = await session.execute(select(User.id).where(User.telegram_id == actor_tg))
+        uid = r.scalar_one_or_none()
+        data["actor_tg"] = actor_tg
+    session.add(SystemEvent(event_type=event_type, user_id=uid, payload=data))
 
 
 async def system_stats(session: AsyncSession) -> dict:
