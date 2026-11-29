@@ -1597,11 +1597,6 @@ async def msg_wheel_bet(message: Message, db_user: User, session: AsyncSession, 
     await message.answer(text, parse_mode="HTML", reply_markup=games_menu())
 
 
-@router.callback_query()
-async def cb_fallback(cq: CallbackQuery) -> None:
-    await cq.answer("❓ Неизвестное действие")
-
-
 # ═══════════════════════════════════════════════════════
 #  ПРОМОКОДЫ
 # ═══════════════════════════════════════════════════════
@@ -1801,3 +1796,9 @@ async def msg_promo_code_admin(message: Message, bot: Bot, state: FSMContext, se
     await session.commit()
     await state.clear()
     await _send_promo_card(bot, message, promo, after_menu=admin_menu())
+
+
+# Должен быть последним: ловит только кнопки, которых не обработал ни один хендлер выше.
+@router.callback_query()
+async def cb_fallback(cq: CallbackQuery) -> None:
+    await cq.answer("❓ Неизвестное действие")
