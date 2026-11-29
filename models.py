@@ -132,6 +132,29 @@ class AdminMessage(Base):
     __table_args__ = (Index("ix_admin_messages_request", "kind", "rid"),)
 
 
+class Promo(Base):
+    """Промокод на звёзды. Создаёт админ в боте, активирует игрок. Лимит — число активаций."""
+    __tablename__ = "promos"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    amount: Mapped[int] = mapped_column(Integer)
+    max_uses: Mapped[int] = mapped_column(Integer)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[int] = mapped_column(BigInteger)  # Telegram ID админа
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PromoRedeem(Base):
+    """Факт активации: один игрок — один раз на промокод."""
+    __tablename__ = "promo_redeems"
+    __table_args__ = (UniqueConstraint("promo_id", "user_id", name="uq_promo_redeem"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    promo_id: Mapped[int] = mapped_column(Integer, ForeignKey("promos.id"))
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class GameSession(Base):
     """Открытая многоходовая игра мини-апа (мины, блэкджек). Состояние живёт на сервере,
     клиент видит только открытое. Одна активная сессия на игру у юзера."""

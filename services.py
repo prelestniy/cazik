@@ -4,6 +4,8 @@
 from __future__ import annotations
 import random
 import re
+import secrets
+import string
 import logging
 from datetime import datetime, timedelta
 from dataclasses import dataclass
@@ -12,7 +14,7 @@ from typing import Optional, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, case, update
 
-from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim, Treasury
+from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim, Treasury, Promo, PromoRedeem
 from config import ADMIN_USERNAMES
 import casino_games as cg
 
@@ -24,6 +26,23 @@ log = logging.getLogger(__name__)
 
 def fmt_bal(n: int) -> str:
     return f"⭐ {n:,}".replace(",", " ")
+
+
+def stars_word(n: int) -> str:
+    """Склонение «звезда»: 1 звезда, 2 звезды, 5 звёзд."""
+    k = abs(int(n)) % 100
+    if 11 <= k <= 14:
+        return "звёзд"
+    last = k % 10
+    if last == 1:
+        return "звезда"
+    if 2 <= last <= 4:
+        return "звезды"
+    return "звёзд"
+
+
+def fmt_stars(n: int) -> str:
+    return f"{fmt_bal(n)} {stars_word(n)}"
 
 def fmt_winrate(wins: int, total: int) -> str:
     if not total:
@@ -183,6 +202,82 @@ async def admin_grant(session: AsyncSession, uid: int, amount: int, by: int) -> 
     return user
 
 
+# ═══════════════════════════════════════════════════════
+#  ПРОМОКОДЫ
+# ═══════════════════════════════════════════════════════
+
+PROMO_CODE_RE = re.compile(r"^[A-Z0-9_-]{3,32}$")  # то же, что допускает ссылка t.me/bot?start=
+
+
+def normalize_promo_code(raw: str) -> Optional[str]:
+    code = (raw or "").strip().upper()
+    return code if PROMO_CODE_RE.match(code) else None
+
+
+def _random_promo_code() -> str:
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(8))
+
+
+async def _promo_exists(session: AsyncSession, code: str) -> bool:
+    return (await session.execute(select(Promo.id).where(Promo.code == code))).first() is not None
+
+
+async def promo_create(session: AsyncSession, admin_tg: int, amount: int, max_uses: int,
+                       code: Optional[str] = None) -> Promo:
+    """code=None — сгенерировать. Бросает ValueError с текстом для админа."""
+    if code is None:
+        for _ in range(5):
+            cand = _random_promo_code()
+            if not await _promo_exists(session, cand):
+                code = cand
+                break
+        else:
+            raise ValueError("Не получилось сгенерировать код, попробуй ещё раз")
+    elif await _promo_exists(session, code):
+        raise ValueError("Такой промокод уже есть")
+    p = Promo(code=code, amount=amount, max_uses=max_uses, created_by=admin_tg)
+    session.add(p)
+    await session.flush()
+    return p
+
+
+async def promo_redeem(session: AsyncSession, uid: int, raw_code: str) -> tuple[int, int]:
+    """Активация промокода. Возвращает (сколько начислено, новый баланс). Бросает ValueError для игрока.
+    Лок строки промокода не даёт двум игрокам пройти лимит одновременно."""
+    code = normalize_promo_code(raw_code)
+    if code is None:
+        raise ValueError("Промокод не найден")
+    p = (await session.execute(select(Promo).where(Promo.code == code).with_for_update())).scalar_one_or_none()
+    if p is None or not p.active:
+        raise ValueError("Промокод не найден или отключён")
+    if p.used_count >= p.max_uses:
+        raise ValueError("Промокод уже закончился")
+    done = (await session.execute(select(PromoRedeem.id).where(
+        PromoRedeem.promo_id == p.id, PromoRedeem.user_id == uid))).first()
+    if done is not None:
+        raise ValueError("Ты уже активировал этот промокод")
+    user = (await session.execute(select(User).where(User.id == uid).with_for_update())).scalar_one()
+    user.balance += p.amount
+    p.used_count += 1
+    session.add(PromoRedeem(promo_id=p.id, user_id=uid))
+    await _add_tx(session, uid, "PROMO", p.amount, f"Promo {p.code}")
+    return p.amount, user.balance
+
+
+async def promo_list(session: AsyncSession, limit: int = 20) -> list[Promo]:
+    r = await session.execute(select(Promo).order_by(Promo.id.desc()).limit(limit))
+    return list(r.scalars())
+
+
+async def promo_deactivate(session: AsyncSession, pid: int) -> Optional[Promo]:
+    p = (await session.execute(select(Promo).where(Promo.id == pid).with_for_update())).scalar_one_or_none()
+    if p is None:
+        return None
+    p.active = False
+    return p
+
+
 async def admin_deduct(session: AsyncSession, uid: int, amount: int, by: int) -> User:
     user = await get_user_by_id(session, uid)
     user.balance -= amount
@@ -252,7 +347,7 @@ class GameOut:
 async def _commit_game(session: AsyncSession, user: User, game_type: str,
                        bet: int, result: str, payout: int, won: bool) -> GameOut:
     if user.balance < bet:
-        raise ValueError("Недостаточно очков")
+        raise ValueError("Недостаточно звёзд")
     delta = payout - bet
     new_streak = user.win_streak + 1 if won else 0
     user.balance += delta
@@ -507,11 +602,11 @@ async def claim_reward(session: AsyncSession, uid: int, ut_id: int) -> Optional[
 # ═══════════════════════════════════════════════════════
 
 SHOP_ITEMS = [
-    {"id": "pack_100",   "title": "🪙 Пакет 100 очков",   "points": 100,  "stars": 100,  "is_vip": False},
-    {"id": "pack_500",    "title": "💰 Пакет 500 очков",   "points": 500,  "stars": 500,  "is_vip": False},
-    {"id": "pack_1000",   "title": "💎 Пакет 1000 очков",  "points": 1000, "stars": 1000, "is_vip": False},
-    {"id": "pack_1500",   "title": "🏦 Пакет 1500 очков",  "points": 1500, "stars": 1500, "is_vip": False},
-    {"id": "pack_2000",   "title": "👑 Пакет 2000 очков",  "points": 2000, "stars": 2000, "is_vip": False},
+    {"id": "pack_100",   "title": "🪙 Пакет 100 звёзд",   "points": 100,  "stars": 100,  "is_vip": False},
+    {"id": "pack_500",    "title": "💰 Пакет 500 звёзд",   "points": 500,  "stars": 500,  "is_vip": False},
+    {"id": "pack_1000",   "title": "💎 Пакет 1000 звёзд",  "points": 1000, "stars": 1000, "is_vip": False},
+    {"id": "pack_1500",   "title": "🏦 Пакет 1500 звёзд",  "points": 1500, "stars": 1500, "is_vip": False},
+    {"id": "pack_2000",   "title": "👑 Пакет 2000 звёзд",  "points": 2000, "stars": 2000, "is_vip": False},
     {"id": "vip_status",  "title": "⭐ VIP-статус",         "points": 0,    "stars": 150, "is_vip": True},
 ]
 
@@ -542,13 +637,13 @@ async def process_payment(session: AsyncSession, user: User,
 #  WITHDRAW
 # ═══════════════════════════════════════════════════════
 
-WITHDRAW_MIN      = 2000                     # обычный минимум, очки
+WITHDRAW_MIN      = 2000                     # обычный минимум, звёзды
 WITHDRAW_MIN_VIP  = 1000                     # минимум для VIP
 WITHDRAW_COOLDOWN = timedelta(hours=24)      # одна заявка в сутки
 # ДОПУЩЕНИЯ:
 #  - "в сутки" = скользящие 24 часа от последней поданной заявки (не календарные сутки).
 #    Считаются все заявки, включая отклонённые.
-#  - Очки списываются сразу при подаче, при отклонении возвращаются.
+#  - Звёзды списываются сразу при подаче, при отклонении возвращаются.
 #  - Максимума нет: можно вывести любую сумму от минимума до баланса.
 
 
@@ -588,9 +683,9 @@ async def create_withdrawal(session: AsyncSession, uid: int, amount: int) -> Wit
     if amount <= 0:
         raise ValueError("Сумма должна быть больше 0")
     if amount < withdraw_min(user):
-        raise ValueError(f"Минимум для вывода: {withdraw_min(user)} очков")
+        raise ValueError(f"Минимум для вывода: {withdraw_min(user)} {stars_word(withdraw_min(user))}")
     if amount > user.balance:
-        raise ValueError("Недостаточно очков")
+        raise ValueError("Недостаточно звёзд")
     left = await cooldown_left(session, uid)
     if left:
         raise ValueError(f"Одна заявка в сутки. Следующая будет через {fmt_duration(left)}")

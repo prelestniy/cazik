@@ -17,8 +17,9 @@ def main_menu(play: bool = False) -> InlineKeyboardMarkup:
     b.button(text="💎 Купить",     callback_data="menu:buy")
     b.button(text="💸 Вывод",      callback_data="menu:withdraw")
     b.button(text="❓ Помощь",     callback_data="menu:help")
+    b.button(text="🎟 Промокод",   callback_data="menu:promo")
     b.button(text="🎁 Бесплатный NFT", callback_data="menu:nft")
-    b.adjust(*( [1] if play else [] ), 2, 2, 2, 2, 1)
+    b.adjust(*( [1] if play else [] ), 2, 2, 2, 2, 2)
     return b.as_markup()
 
 
@@ -119,7 +120,25 @@ def admin_menu() -> InlineKeyboardMarkup:
     b.button(text="👤 Найти юзера",  callback_data="admin:find_user")
     b.button(text="⚙️ Конфиг игр",  callback_data="admin:configs")
     b.button(text="📢 Рассылка",     callback_data="admin:broadcast")
-    b.adjust(2, 2, 1)
+    b.button(text="🎟 Промокоды",    callback_data="admin:promos")
+    b.adjust(2, 2, 2)
+    return b.as_markup()
+
+
+def promo_card_kb(url: str) -> InlineKeyboardMarkup:
+    """Кнопка на карточке промокода. URL-кнопка сохраняется и при пересылке в канал."""
+    b = InlineKeyboardBuilder()
+    b.button(text="🎟 Активировать", url=url)
+    return b.as_markup()
+
+
+def admin_promos_kb(promos) -> InlineKeyboardMarkup:
+    b = InlineKeyboardBuilder()
+    b.button(text="➕ Создать промокод", callback_data="admin:promo_new")
+    for p in [p for p in promos if p.active][:10]:
+        b.button(text=f"⛔ Отключить {p.code}", callback_data=f"admin:promo_off:{p.id}")
+    b.button(text="« Назад", callback_data="admin:main")
+    b.adjust(1)
     return b.as_markup()
 
 
@@ -129,8 +148,8 @@ def user_manage(uid: int, blocked: bool, vip: bool) -> InlineKeyboardMarkup:
              callback_data=f"admin:block:{uid}:{int(not blocked)}")
     b.button(text="❌ Снять VIP" if vip else "⭐ Дать VIP",
              callback_data=f"admin:vip:{uid}:{int(not vip)}")
-    b.button(text="➕ Начислить очки", callback_data=f"admin:grant:{uid}")
-    b.button(text="➖ Снять очки",     callback_data=f"admin:deduct:{uid}")
+    b.button(text="➕ Начислить звёзды", callback_data=f"admin:grant:{uid}")
+    b.button(text="➖ Снять звёзды",     callback_data=f"admin:deduct:{uid}")
     b.button(text="« Назад",           callback_data="admin:main")
     b.adjust(2, 2, 1)
     return b.as_markup()

@@ -4,13 +4,14 @@
 from __future__ import annotations
 import html
 import json
+import shlex
 import logging
 from datetime import timedelta
 from typing import Optional
 
 from aiogram import Router, F, Bot
 from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery, InlineKeyboardMarkup, InlineKeyboardButton
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import ADMIN_USERNAMES, NFT_CONTACT, MINIAPP_BASE, BOT_TOKEN
 from miniapp_auth import make_login_token
-from models import User, SessionMaker, Withdrawal, NftClaim, AdminMessage, GameConfig, ApiRequest
+from models import User, SessionMaker, Withdrawal, NftClaim, AdminMessage, GameConfig, ApiRequest, Promo
 from sqlalchemy import select
 from services import (
     # user
@@ -45,7 +46,9 @@ from keyboards import (
     main_menu, games_menu, back_main, coinflip_choice, dice_choice,
     shop_keyboard, admin_menu, user_manage, back_admin, withdraw_decision, nft_decision,
 )
-from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, RouletteSt, JokerSt, BjSt, WheelSt
+from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, RouletteSt, JokerSt, BjSt, WheelSt, PromoSt
+from services import promo_create, promo_redeem, promo_list, promo_deactivate, normalize_promo_code, fmt_stars, stars_word
+from keyboards import promo_card_kb, admin_promos_kb
 from keyboards import mines_board, roulette_kinds, bj_actions
 from services import settle_game, calc_payout
 from casino_games import (
@@ -88,20 +91,24 @@ async def _safe_edit(cq: CallbackQuery, text: str, **kwargs) -> None:
 # ═══════════════════════════════════════════════════════
 
 @router.message(Command("start"))
-async def cmd_start(message: Message, db_user: User) -> None:
+async def cmd_start(message: Message, db_user: User, session: AsyncSession, command: CommandObject) -> None:
+    # ссылка из карточки промокода: t.me/<bot>?start=promo_КОД
+    if (command.args or "").startswith("promo_"):
+        await _redeem_promo_and_reply(message, session, db_user, command.args[len("promo_"):])
+        return
     is_new = db_user.total_games == 0 and db_user.balance == 100
     if is_new:
         text = (
             f"👋 Добро пожаловать в <b>Казино - BOT</b>, <b>{db_user.first_name}</b>!\n\n"
-            f"🎁 Тебе начислено <b>100 стартовых очков</b>.\n\n"
-            f"Играй в мини-игры, выполняй задания и зарабатывай очки!\n\n"
-            f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>"
+            f"🎁 Тебе начислено <b>100 стартовых звёзд</b>.\n\n"
+            f"Играй в мини-игры, выполняй задания и зарабатывай звёзды!\n\n"
+            f"💰 Баланс: <b>{fmt_stars(db_user.balance)}</b>"
         )
     else:
-        vip_line = "\n⭐ VIP-статус активен: минимальный вывод 1000 очков" if db_user.is_vip else ""
+        vip_line = "\n⭐ VIP-статус активен: минимальный вывод 1000 звёзд" if db_user.is_vip else ""
         text = (
             f"👋 С возвращением, <b>{db_user.first_name}</b>!\n\n"
-            f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
+            f"💰 Баланс: <b>{fmt_stars(db_user.balance)}</b>{vip_line}"
         )
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu(_play_enabled()))
 
@@ -132,7 +139,7 @@ async def cb_main_menu(cq: CallbackQuery, db_user: User, state: FSMContext) -> N
     vip_line = "\n⭐ VIP-статус активен" if db_user.is_vip else ""
     text = (
         f"🎰 <b>Главное меню</b>\n\n"
-        f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>{vip_line}"
+        f"💰 Баланс: <b>{fmt_stars(db_user.balance)}</b>{vip_line}"
     )
     await _safe_edit(cq, text, parse_mode="HTML", reply_markup=main_menu(_play_enabled()))
 
@@ -154,7 +161,7 @@ async def cb_help(cq: CallbackQuery) -> None:
         "🎲 <b>Кубик</b> — угадай точное число: ×5. Соседнее число — проигрыш\n"
         "🎰 <b>Слоты</b> — три одинаковых: ×10\n"
         "   Два одинаковых: ×2\n\n"
-        "⭐ VIP-статус: минимальный вывод 1000 очков вместо 2000\n"
+        "⭐ VIP-статус: минимальный вывод 1000 звёзд вместо 2000\n"
         "📋 Задания обновляются каждый день в 00:00 UTC"
     )
     await _safe_edit(cq, text, parse_mode="HTML", reply_markup=back_main())
@@ -173,7 +180,7 @@ async def cb_profile(cq: CallbackQuery, db_user: User, session: AsyncSession) ->
     text = (
         f"👤 <b>Профиль</b>\n\n"
         f"🔖 {fmt_username(db_user)}\n"
-        f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>\n"
+        f"💰 Баланс: <b>{fmt_stars(db_user.balance)}</b>\n"
         f"🏆 Место в рейтинге: <b>#{rank}</b>\n"
         f"🎮 Игр сыграно: <b>{db_user.total_games}</b>\n"
         f"✅ Побед: <b>{db_user.total_wins}</b> ({wr})\n"
@@ -280,7 +287,7 @@ async def cb_tasks(cq: CallbackQuery, db_user: User, session: AsyncSession) -> N
         else:
             status = f"{prog}/{t.target}"
         tl = fmt_time_left(ut.expires_at)
-        lines.append(f"{status} <b>{t.title}</b>\n{t.description}\n{bar} ({tl})\n+{fmt_bal(t.reward)} очков")
+        lines.append(f"{status} <b>{t.title}</b>\n{t.description}\n{bar} ({tl})\n+{fmt_stars(t.reward)}")
     b.button(text="« Главное меню", callback_data="menu:main")
     b.adjust(1)
     text = "📋 <b>Ежедневные задания</b>\n\n" + "\n\n".join(lines)
@@ -293,7 +300,7 @@ async def cb_task_claim(cq: CallbackQuery, db_user: User, session: AsyncSession)
     result = await claim_reward(session, db_user.id, ut_id)
     await session.commit()
     if result:
-        await cq.answer(f"🎉 Получено {fmt_bal(result['reward'])} очков!", show_alert=True)
+        await cq.answer(f"🎉 Получено {fmt_stars(result['reward'])}!", show_alert=True)
     else:
         await cq.answer("❌ Нельзя получить награду", show_alert=True)
     # Refresh tasks view
@@ -314,7 +321,7 @@ async def cb_task_claim(cq: CallbackQuery, db_user: User, session: AsyncSession)
         else:
             status = f"{prog}/{t.target}"
         tl = fmt_time_left(ut.expires_at)
-        lines.append(f"{status} <b>{t.title}</b>\n{t.description}\n{bar} ({tl})\n+{fmt_bal(t.reward)} очков")
+        lines.append(f"{status} <b>{t.title}</b>\n{t.description}\n{bar} ({tl})\n+{fmt_stars(t.reward)}")
     b.button(text="« Главное меню", callback_data="menu:main")
     b.adjust(1)
     text = "📋 <b>Ежедневные задания</b>\n\n" + "\n\n".join(lines)
@@ -330,8 +337,8 @@ async def cb_buy_menu(cq: CallbackQuery, db_user: User) -> None:
     await cq.answer()
     vip_line = "⭐ VIP-статус: активен\n" if db_user.is_vip else ""
     text = (
-        f"💎 <b>Магазин очков</b>\n\n"
-        f"💰 Ваш баланс: <b>{fmt_bal(db_user.balance)} очков</b>\n"
+        f"💎 <b>Магазин звёзд</b>\n\n"
+        f"💰 Ваш баланс: <b>{fmt_stars(db_user.balance)}</b>\n"
         f"{vip_line}\n"
         f"📌 Оплата через Telegram Stars (⭐)"
     )
@@ -345,7 +352,7 @@ async def cb_buy_item(cq: CallbackQuery, bot: Bot) -> None:
     item = get_shop_item(item_id)
     if not item:
         return
-    desc = "VIP-статус: вывод от 1000 очков" if item["is_vip"] else f"{item['points']} виртуальных очков"
+    desc = "VIP-статус: вывод от 1000 звёзд" if item["is_vip"] else f"{item['points']} виртуальных звёзд"
     await bot.send_invoice(
         chat_id=cq.from_user.id,
         title=item["title"],
@@ -379,11 +386,11 @@ async def on_payment(message: Message, db_user: User, session: AsyncSession) -> 
         await message.answer("✅ Платёж уже обработан ранее.")
         return
     if item["is_vip"]:
-        text = "⭐ <b>VIP-статус активирован!</b>\n\nТеперь минимальный вывод — 1000 очков."
+        text = "⭐ <b>VIP-статус активирован!</b>\n\nТеперь минимальный вывод — 1000 звёзд."
     else:
         text = (
             f"✅ <b>Успешная покупка!</b>\n\n"
-            f"💰 Начислено: <b>{fmt_bal(item['points'])} очков</b>"
+            f"💰 Начислено: <b>{fmt_stars(item['points'])}</b>"
         )
     await message.answer(text, parse_mode="HTML")
 
@@ -400,8 +407,8 @@ async def cb_coinflip_start(cq: CallbackQuery, db_user: User, session: AsyncSess
     mx = None  # без максимума
     text = (
         f"🪙 <b>Монетка</b>\n\n"
-        f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
-        f"📌 Ставка: от {mn} очков, без максимума\n"
+        f"💰 Баланс: {fmt_stars(db_user.balance)}\n"
+        f"📌 Ставка: от {mn} {stars_word(mn)}, без максимума\n"
         f"🏆 Победа: ×1.8\n\n"
         f"Введи сумму ставки:"
     )
@@ -420,15 +427,15 @@ async def msg_coinflip_bet(message: Message, db_user: User, state: FSMContext,
         return
     bet = int(message.text.strip())
     if bet < mn:
-        await message.answer(f"❌ Ставка должна быть не меньше {mn} очков:")
+        await message.answer(f"❌ Ставка должна быть не меньше {mn} {stars_word(mn)}:")
         return
     if db_user.balance < bet:
-        await message.answer(f"❌ Недостаточно очков. Баланс: {fmt_bal(db_user.balance)}")
+        await message.answer(f"❌ Недостаточно звёзд. Баланс: {fmt_bal(db_user.balance)}")
         return
     await state.update_data(bet=bet)
     await state.set_state(None)
     await message.answer(
-        f"🪙 Ставка <b>{fmt_bal(bet)}</b> очков. Выбери сторону:",
+        f"🪙 Ставка <b>{fmt_bal(bet)}</b> звёзд. Выбери сторону:",
         parse_mode="HTML",
         reply_markup=coinflip_choice()
     )
@@ -456,14 +463,14 @@ async def cb_coinflip_play(cq: CallbackQuery, db_user: User, session: AsyncSessi
     choice_emoji = emoji_map.get(choice, "?")
     if out.won:
         profit = out.payout - bet
-        result_text = f"🎉 <b>Победа!</b> {result_emoji}\n+{fmt_bal(profit)} очков → итого {fmt_bal(out.payout)}"
+        result_text = f"🎉 <b>Победа!</b> {result_emoji}\n+{fmt_stars(profit)} → итого {fmt_bal(out.payout)}"
     else:
-        result_text = f"💀 <b>Проигрыш</b>\nВыпало {result_emoji}, ты ставил {choice_emoji}\n−{fmt_bal(bet)} очков"
+        result_text = f"💀 <b>Проигрыш</b>\nВыпало {result_emoji}, ты ставил {choice_emoji}\n−{fmt_stars(bet)}"
 
     text = (
         f"🪙 <b>Монетка</b>\n\n"
         f"{result_text}\n\n"
-        f"💰 Баланс: <b>{fmt_bal(out.new_balance)} очков</b>"
+        f"💰 Баланс: <b>{fmt_stars(out.new_balance)}</b>"
     )
     # advance tasks — same session; a loss resets WIN_STREAK progress
     await advance_task(session, db_user.id, "PLAY_GAMES")
@@ -488,8 +495,8 @@ async def cb_dice_start(cq: CallbackQuery, db_user: User, session: AsyncSession,
     mx = None  # без максимума
     text = (
         f"🎲 <b>Кубик</b>\n\n"
-        f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
-        f"📌 Ставка: от {mn} очков, без максимума\n"
+        f"💰 Баланс: {fmt_stars(db_user.balance)}\n"
+        f"📌 Ставка: от {mn} {stars_word(mn)}, без максимума\n"
         f"🏆 Точное попадание: ×5\n"
         f"🎯 Соседнее число (±1): проигрыш\n\n"
         f"Введи сумму ставки:"
@@ -509,10 +516,10 @@ async def msg_dice_bet(message: Message, db_user: User, state: FSMContext,
         return
     bet = int(message.text.strip())
     if bet < mn:
-        await message.answer(f"❌ Ставка должна быть не меньше {mn} очков:")
+        await message.answer(f"❌ Ставка должна быть не меньше {mn} {stars_word(mn)}:")
         return
     if db_user.balance < bet:
-        await message.answer(f"❌ Недостаточно очков. Баланс: {fmt_bal(db_user.balance)}")
+        await message.answer(f"❌ Недостаточно звёзд. Баланс: {fmt_bal(db_user.balance)}")
         return
     await state.update_data(bet=bet)
     await state.set_state(None)
@@ -541,16 +548,16 @@ async def cb_dice_play(cq: CallbackQuery, db_user: User, session: AsyncSession) 
     roll  = int(rpart["roll"])
 
     if out.won and out.payout >= bet * 4:
-        result_text = f"🎯 <b>Точное попадание!</b> Выпало {roll}\n+{fmt_bal(out.payout - bet)} очков"
+        result_text = f"🎯 <b>Точное попадание!</b> Выпало {roll}\n+{fmt_stars(out.payout - bet)}"
     elif out.won:
-        result_text = f"🎯 <b>Соседнее число!</b> Выпало {roll}, угадал {guess}\n+{fmt_bal(out.payout - bet)} очков"
+        result_text = f"🎯 <b>Соседнее число!</b> Выпало {roll}, угадал {guess}\n+{fmt_stars(out.payout - bet)}"
     else:
-        result_text = f"💀 <b>Промах</b>\nВыпало {roll}, ты угадывал {guess}\n−{fmt_bal(bet)} очков"
+        result_text = f"💀 <b>Промах</b>\nВыпало {roll}, ты угадывал {guess}\n−{fmt_stars(bet)}"
 
     text = (
         f"🎲 <b>Кубик</b>\n\n"
         f"{result_text}\n\n"
-        f"💰 Баланс: <b>{fmt_bal(out.new_balance)} очков</b>"
+        f"💰 Баланс: <b>{fmt_stars(out.new_balance)}</b>"
     )
     await advance_task(session, db_user.id, "PLAY_GAMES")
     if out.won:
@@ -574,8 +581,8 @@ async def cb_slots_start(cq: CallbackQuery, db_user: User, session: AsyncSession
     mx = None  # без максимума
     text = (
         f"🎰 <b>Слоты</b>\n\n"
-        f"💰 Баланс: {fmt_bal(db_user.balance)} очков\n"
-        f"📌 Ставка: от {mn} очков, без максимума\n"
+        f"💰 Баланс: {fmt_stars(db_user.balance)}\n"
+        f"📌 Ставка: от {mn} {stars_word(mn)}, без максимума\n"
         f"🏆 Три одинаковых: ×10\n"
         f"🎯 Два одинаковых: ×2\n\n"
         f"Введи сумму ставки:"
@@ -595,10 +602,10 @@ async def msg_slots_bet(message: Message, db_user: User, state: FSMContext,
         return
     bet = int(message.text.strip())
     if bet < mn:
-        await message.answer(f"❌ Ставка должна быть не меньше {mn} очков:")
+        await message.answer(f"❌ Ставка должна быть не меньше {mn} {stars_word(mn)}:")
         return
     if db_user.balance < bet:
-        await message.answer(f"❌ Недостаточно очков. Баланс: {fmt_bal(db_user.balance)}")
+        await message.answer(f"❌ Недостаточно звёзд. Баланс: {fmt_bal(db_user.balance)}")
         return
     await state.set_state(None)
     # Spin immediately
@@ -611,16 +618,16 @@ async def msg_slots_bet(message: Message, db_user: User, state: FSMContext,
 
     reels = " ".join(out.reels or ["?", "?", "?"])
     if out.won and out.payout >= bet * 8:
-        result_text = f"🎰 <b>ДЖЕКПОТ!</b>\n{reels}\n+{fmt_bal(out.payout - bet)} очков"
+        result_text = f"🎰 <b>ДЖЕКПОТ!</b>\n{reels}\n+{fmt_stars(out.payout - bet)}"
     elif out.won:
-        result_text = f"🎯 <b>Два одинаковых!</b>\n{reels}\n+{fmt_bal(out.payout - bet)} очков"
+        result_text = f"🎯 <b>Два одинаковых!</b>\n{reels}\n+{fmt_stars(out.payout - bet)}"
     else:
-        result_text = f"💀 <b>Не повезло</b>\n{reels}\n−{fmt_bal(bet)} очков"
+        result_text = f"💀 <b>Не повезло</b>\n{reels}\n−{fmt_stars(bet)}"
 
     text = (
         f"🎰 <b>Слоты</b>\n\n"
         f"{result_text}\n\n"
-        f"💰 Баланс: <b>{fmt_bal(out.new_balance)} очков</b>"
+        f"💰 Баланс: <b>{fmt_stars(out.new_balance)}</b>"
     )
     await advance_task(session, db_user.id, "PLAY_GAMES")
     if out.won:
@@ -816,7 +823,7 @@ async def cb_admin_grant_start(cq: CallbackQuery, state: FSMContext) -> None:
     uid = int(cq.data.split(":")[2])
     await state.set_state(AdminSt.grant_amount)
     await state.update_data(target_uid=uid)
-    await cq.message.answer(f"➕ Введите количество очков для начисления пользователю #{uid}:")
+    await cq.message.answer(f"➕ Введите количество звёзд для начисления пользователю #{uid}:")
 
 
 @router.message(AdminSt.grant_amount)
@@ -833,7 +840,7 @@ async def msg_admin_grant(message: Message, state: FSMContext, session: AsyncSes
     await admin_grant(session, uid, amount, message.from_user.id)
     await log_event(session, "ADMIN_GRANT", message.from_user.id, {"uid": uid, "amount": amount})
     await session.commit()
-    await message.answer(f"✅ Начислено {fmt_bal(amount)} очков пользователю #{uid}")
+    await message.answer(f"✅ Начислено {fmt_stars(amount)} пользователю #{uid}")
 
 
 @router.callback_query(F.data.startswith("admin:deduct:"))
@@ -844,7 +851,7 @@ async def cb_admin_deduct_start(cq: CallbackQuery, state: FSMContext) -> None:
     uid = int(cq.data.split(":")[2])
     await state.set_state(AdminSt.deduct_amount)
     await state.update_data(target_uid=uid)
-    await cq.message.answer(f"➖ Введите количество очков для снятия с пользователя #{uid}:")
+    await cq.message.answer(f"➖ Введите количество звёзд для снятия с пользователя #{uid}:")
 
 
 @router.message(AdminSt.deduct_amount)
@@ -861,7 +868,7 @@ async def msg_admin_deduct(message: Message, state: FSMContext, session: AsyncSe
     await admin_deduct(session, uid, amount, message.from_user.id)
     await log_event(session, "ADMIN_DEDUCT", message.from_user.id, {"uid": uid, "amount": amount})
     await session.commit()
-    await message.answer(f"✅ Снято {fmt_bal(amount)} очков с пользователя #{uid}")
+    await message.answer(f"✅ Снято {fmt_stars(amount)} с пользователя #{uid}")
 
 
 @router.callback_query(F.data == "admin:broadcast")
@@ -910,7 +917,7 @@ async def msg_admin_broadcast(message: Message, bot: Bot, state: FSMContext,
 # ═══════════════════════════════════════════════════════
 
 # ═══════════════════════════════════════════════════════
-#  WITHDRAW (вывод очков, одобряет админ)
+#  WITHDRAW (вывод звёзд, одобряет админ)
 # ═══════════════════════════════════════════════════════
 
 @router.callback_query(F.data == "menu:withdraw")
@@ -921,16 +928,16 @@ async def cb_withdraw_start(cq: CallbackQuery, db_user: User, session: AsyncSess
     left = await cooldown_left(session, db_user.id)
     if left:
         text = (
-            "💸 <b>Вывод очков</b>\n\n"
+            "💸 <b>Вывод звёзд</b>\n\n"
             f"⏳ Заявка уже подана сегодня. Следующая будет доступна через <b>{fmt_duration(left)}</b>"
         )
         await _safe_edit(cq, text, parse_mode="HTML", reply_markup=back_main())
         return
     mn = withdraw_min(db_user)
     text = (
-        "💸 <b>Вывод очков</b>\n\n"
-        f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>\n"
-        f"📌 Минимум: {fmt_bal(mn)} очков{' (VIP)' if db_user.is_vip else ''}\n"
+        "💸 <b>Вывод звёзд</b>\n\n"
+        f"💰 Баланс: <b>{fmt_stars(db_user.balance)}</b>\n"
+        f"📌 Минимум: {fmt_stars(mn)}{' (VIP)' if db_user.is_vip else ''}\n"
         "📅 Одна заявка в сутки, максимума нет\n\n"
         "Введи сумму для вывода:"
     )
@@ -943,7 +950,7 @@ async def msg_withdraw_amount(message: Message, bot: Bot, db_user: User, state: 
                               session: AsyncSession) -> None:
     txt = (message.text or "").strip()
     if not txt.isdigit():
-        await message.answer("❌ Введи целое число очков:")
+        await message.answer("❌ Введи целое число звёзд:")
         return
     try:
         w = await create_withdrawal(session, db_user.id, int(txt))
@@ -959,13 +966,13 @@ async def msg_withdraw_amount(message: Message, bot: Bot, db_user: User, state: 
     if sent == 0:
         await session.rollback()
         await state.clear()
-        await message.answer("❌ Заявка не отправлена: админы недоступны. Очки не списаны, попробуй позже.")
+        await message.answer("❌ Заявка не отправлена: админы недоступны. Звёзды не списаны, попробуй позже.")
         return
 
     await session.commit()
     await state.clear()
     await message.answer(
-        f"✅ Заявка #{w.id} на <b>{fmt_bal(w.amount)} очков</b> отправлена.\n"
+        f"✅ Заявка #{w.id} на <b>{fmt_stars(w.amount)}</b> отправлена.\n"
         "Ответ придёт сюда после проверки.",
         parse_mode="HTML", reply_markup=back_main(),
     )
@@ -994,16 +1001,16 @@ async def cb_withdraw_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession)
 
     # у всех админов убираем кнопки и дописываем, кто решил
     verdict = (f"✅ Принято {_by(cq)}" if approve
-               else f"❌ Отклонено {_by(cq)}, очки возвращены")
+               else f"❌ Отклонено {_by(cq)}, звёзды возвращены")
     await _resolve_admin_messages(bot, session, "withdraw", w.id, verdict, cq.message)
 
     # ответ юзеру
     try:
         if approve:
-            msg = f"✅ Вывод <b>{fmt_bal(w.amount)} очков</b> (заявка #{w.id}) одобрен."
+            msg = f"✅ Вывод <b>{fmt_stars(w.amount)}</b> (заявка #{w.id}) одобрен."
         else:
             msg = (f"❌ Заявка #{w.id} на вывод отклонена. "
-                   f"<b>{fmt_bal(w.amount)} очков</b> вернулись на баланс.")
+                   f"<b>{fmt_stars(w.amount)}</b> вернулись на баланс.")
         await bot.send_message(user.telegram_id, msg, parse_mode="HTML")
     except Exception as exc:
         log.warning("withdraw notify user failed: %s", exc)
@@ -1044,7 +1051,7 @@ async def _request_card(session: AsyncSession, kind: str, rid: int) -> tuple[str
         text = (
             f"💸 <b>Заявка на вывод #{w.id}</b>\n"
             f"👤 {html.escape(fmt_username(user))} (tg: <code>{user.telegram_id}</code>)\n"
-            f"💰 Сумма: <b>{fmt_bal(w.amount)} очков</b>\n"
+            f"💰 Сумма: <b>{fmt_stars(w.amount)}</b>\n"
             f"⭐ VIP: {'да' if user.is_vip else 'нет'}"
         )
         return text, withdraw_decision(w.id)
@@ -1105,7 +1112,7 @@ BACKFILL_KEY = "admin_requests_backfill"
 
 DECIDED_VERDICT = {
     ("withdraw", "APPROVED"): "✅ Принято",
-    ("withdraw", "REJECTED"): "❌ Отклонено, очки возвращены",
+    ("withdraw", "REJECTED"): "❌ Отклонено, звёзды возвращены",
     ("nft", "APPROVED"): "✅ Принято",
     ("nft", "REJECTED"): "❌ Отклонено",
     ("nft", "DENIED"): "🚫 Отказано полностью",
@@ -1279,7 +1286,7 @@ RULES = {
 
 def _bet_prompt(title: str, key: str, db_user: User) -> str:
     return (f"{title}\n\n{RULES[key]}\n\n"
-            f"💰 Баланс: <b>{fmt_bal(db_user.balance)} очков</b>\n"
+            f"💰 Баланс: <b>{fmt_stars(db_user.balance)}</b>\n"
             f"📌 Ставка: от {NEW_MIN_BET}, без максимума\n\n"
             "Введи сумму ставки:")
 
@@ -1290,9 +1297,9 @@ def _check_bet(text: Optional[str], balance: int) -> tuple[Optional[int], Option
         return None, f"❌ Введи целое число, от {NEW_MIN_BET}:"
     bet = int(t)
     if bet < NEW_MIN_BET:
-        return None, f"❌ Минимальная ставка {NEW_MIN_BET} очков:"
+        return None, f"❌ Минимальная ставка {NEW_MIN_BET} {stars_word(NEW_MIN_BET)}:"
     if bet > balance:
-        return None, f"❌ Недостаточно очков. Баланс: {fmt_bal(balance)}"
+        return None, f"❌ Недостаточно звёзд. Баланс: {fmt_bal(balance)}"
     return bet, None
 
 
@@ -1322,12 +1329,12 @@ async def _settle_report(session: AsyncSession, db_user: User, bet: int, game_ty
     await _after_game(session, db_user.id, out.won)
     await session.commit()
     if out.won:
-        head = f"🎉 <b>Выиграл!</b> +{fmt_bal(out.payout - bet)} очков"
+        head = f"🎉 <b>Выиграл!</b> +{fmt_stars(out.payout - bet)}"
     elif out.payout == bet:
         head = "🤝 <b>Ничья</b>, ставка возвращена"
     else:
-        head = f"💀 <b>Проигрыш</b> −{fmt_bal(bet)} очков"
-    return f"{title}\n\n{detail}\n\n{head}\n💰 Баланс: <b>{fmt_bal(out.new_balance)} очков</b>"
+        head = f"💀 <b>Проигрыш</b> −{fmt_stars(bet)}"
+    return f"{title}\n\n{detail}\n\n{head}\n💰 Баланс: <b>{fmt_stars(out.new_balance)}</b>"
 
 
 # ─── МИНЫ ───────────────────────────────────────────────
@@ -1417,10 +1424,10 @@ async def _mines_end(cq: CallbackQuery, session: AsyncSession, db_user: User, st
     await session.commit()
     await state.clear()
     if win:
-        head = f"💎 <b>Забрал!</b> ×{base:.2f}, +{fmt_bal(out.payout - bet)} очков"
+        head = f"💎 <b>Забрал!</b> ×{base:.2f}, +{fmt_stars(out.payout - bet)}"
     else:
         head = f"💥 <b>Мина!</b> Ставка {fmt_bal(bet)} сгорела"
-    text = f"💣 <b>Мины</b>\n\n{head}\n💰 Баланс: <b>{fmt_bal(out.new_balance)} очков</b>"
+    text = f"💣 <b>Мины</b>\n\n{head}\n💰 Баланс: <b>{fmt_stars(out.new_balance)}</b>"
     await _safe_edit(cq, text, parse_mode="HTML", reply_markup=mines_board(opened, mines, None))
 
 
@@ -1593,3 +1600,204 @@ async def msg_wheel_bet(message: Message, db_user: User, session: AsyncSession, 
 @router.callback_query()
 async def cb_fallback(cq: CallbackQuery) -> None:
     await cq.answer("❓ Неизвестное действие")
+
+
+# ═══════════════════════════════════════════════════════
+#  ПРОМОКОДЫ
+# ═══════════════════════════════════════════════════════
+
+def _promo_card(code: str, amount: int, uses: int) -> str:
+    return (
+        f"🎁 <b>ПРОМОКОД НА {fmt_bal(amount)} ⭐</b>\n\n"
+        f"🎟 Код: <code>{code}</code>\n"
+        f"👥 Активаций: <b>{uses}</b>\n\n"
+        "Жми кнопку ниже или введи код в боте, звёзды сразу на балансе.\n"
+        "⚡ Кто первый, тот и забрал!"
+    )
+
+
+async def _promo_link(bot: Bot, code: str) -> str:
+    me = await bot.get_me()
+    return f"https://t.me/{me.username}?start=promo_{code}"
+
+
+async def _redeem_promo_and_reply(message: Message, session: AsyncSession, db_user: User, raw: str) -> None:
+    try:
+        amount, balance = await promo_redeem(session, db_user.id, raw)
+    except ValueError as e:
+        # без rollback: он сбросит db_user; до изменений ValueError не доходит
+        await message.answer(f"❌ {e}", reply_markup=back_main())
+        return
+    await log_event(session, "PROMO_REDEEM", message.from_user.id,
+                    {"code": normalize_promo_code(raw), "amount": amount})
+    await session.commit()
+    await message.answer(
+        f"✅ Промокод активирован! Начислено <b>{fmt_bal(amount)} ⭐</b>\n"
+        f"💰 Баланс: <b>{fmt_stars(balance)}</b>",
+        parse_mode="HTML", reply_markup=main_menu(_play_enabled()),
+    )
+
+
+@router.callback_query(F.data == "menu:promo")
+async def cb_menu_promo(cq: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(PromoSt.code)
+    await cq.answer()
+    await _safe_edit(cq, "🎟 <b>Промокод</b>\n\nВведи код одним сообщением:",
+                     parse_mode="HTML", reply_markup=back_main())
+
+
+@router.message(PromoSt.code)
+async def msg_promo_code_player(message: Message, db_user: User, session: AsyncSession,
+                                state: FSMContext) -> None:
+    await state.clear()
+    await _redeem_promo_and_reply(message, session, db_user, message.text or "")
+
+
+def _split_args(raw: str) -> list[str]:
+    try:
+        return shlex.split(raw)
+    except ValueError:  # незакрытая кавычка — просто по пробелам
+        return raw.split()
+
+
+async def _send_promo_card(bot: Bot, message: Message, promo: Promo, after_menu=None) -> None:
+    link = await _promo_link(bot, promo.code)
+    await message.answer(_promo_card(promo.code, promo.amount, promo.max_uses),
+                         parse_mode="HTML", reply_markup=promo_card_kb(link))
+    await message.answer(
+        f"✅ Промокод <code>{promo.code}</code> создан. Перешли карточку выше в канал: "
+        "кнопка «Активировать» при пересылке сохранится.",
+        parse_mode="HTML", reply_markup=after_menu,
+    )
+
+
+async def _quick_create_promo(message: Message, bot: Bot, session: AsyncSession, parts: list[str]) -> None:
+    raw_code, raw_amount, raw_uses = parts
+    if not raw_amount.isdigit() or not (1 <= int(raw_amount) <= 1_000_000):
+        await message.answer("❌ Звёзды: целое число от 1 до 1 000 000"); return
+    if not raw_uses.isdigit() or not (1 <= int(raw_uses) <= 100_000):
+        await message.answer("❌ Активации: целое число от 1 до 100 000"); return
+    code = None
+    if raw_code != "-":
+        code = normalize_promo_code(raw_code)
+        if code is None:
+            await message.answer("❌ Код: 3–32 символа, латиница, цифры, _ или -. Или «-», чтобы сгенерировать."); return
+    try:
+        promo = await promo_create(session, message.from_user.id, int(raw_amount), int(raw_uses), code)
+    except ValueError as e:
+        await message.answer(f"❌ {e}"); return
+    await log_event(session, "PROMO_CREATE", message.from_user.id,
+                    {"code": promo.code, "amount": promo.amount, "uses": promo.max_uses})
+    await session.commit()
+    await _send_promo_card(bot, message, promo)
+
+
+@router.message(Command("promo"))
+async def cmd_promo(message: Message, command: CommandObject, bot: Bot, db_user: User, session: AsyncSession,
+                    state: FSMContext) -> None:
+    parts = _split_args(command.args or "")
+    if _is_admin(message.from_user.username if message.from_user else None) and len(parts) > 1:
+        # админ: /promo КОД ЗВЁЗДЫ АКТИВАЦИИ
+        if len(parts) == 3:
+            await _quick_create_promo(message, bot, session, parts); return
+        await message.answer(
+            "Формат: <code>/promo КОД ЗВЁЗДЫ АКТИВАЦИИ</code>\n"
+            "Например: <code>/promo SUMMER 500 10</code>. Код «-» — сгенерировать самому.",
+            parse_mode="HTML")
+        return
+    if not parts:
+        await state.set_state(PromoSt.code)
+        await message.answer("🎟 Введи промокод одним сообщением:", reply_markup=back_main())
+        return
+    await _redeem_promo_and_reply(message, session, db_user, parts[0])
+
+
+async def _render_admin_promos(cq: CallbackQuery, session: AsyncSession) -> None:
+    promos = await promo_list(session)
+    lines = [
+        f"{'✅' if p.active else '⛔'} <code>{p.code}</code> — {fmt_bal(p.amount)} ⭐, {p.used_count}/{p.max_uses}"
+        for p in promos
+    ]
+    text = "🎟 <b>Промокоды</b>\n\n" + ("\n".join(lines) if lines else "Пока нет ни одного промокода.")
+    await _safe_edit(cq, text, parse_mode="HTML", reply_markup=admin_promos_kb(promos))
+
+
+@router.callback_query(F.data == "admin:promos")
+async def cb_admin_promos(cq: CallbackQuery, session: AsyncSession) -> None:
+    if not _is_admin(cq.from_user.username):
+        await cq.answer("⛔"); return
+    await cq.answer()
+    await _render_admin_promos(cq, session)
+
+
+@router.callback_query(F.data.startswith("admin:promo_off:"))
+async def cb_admin_promo_off(cq: CallbackQuery, session: AsyncSession) -> None:
+    if not _is_admin(cq.from_user.username):
+        await cq.answer("⛔"); return
+    pid = int(cq.data.split(":")[2])
+    p = await promo_deactivate(session, pid)
+    if p is None:
+        await session.rollback()
+        await cq.answer("Промокод не найден", show_alert=True); return
+    await log_event(session, "PROMO_DEACTIVATE", cq.from_user.id, {"code": p.code})
+    await session.commit()
+    await cq.answer(f"{p.code} отключён")
+    await _render_admin_promos(cq, session)
+
+
+@router.callback_query(F.data == "admin:promo_new")
+async def cb_admin_promo_new(cq: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cq.from_user.username):
+        await cq.answer("⛔"); return
+    await cq.answer()
+    await state.set_state(AdminSt.promo_amount)
+    await cq.message.answer("🎁 Сколько звёзд на промокод? (целое число)")
+
+
+@router.message(AdminSt.promo_amount)
+async def msg_promo_amount(message: Message, state: FSMContext) -> None:
+    if not _is_admin(message.from_user.username if message.from_user else None):
+        return
+    txt = (message.text or "").strip()
+    if not txt.isdigit() or not (1 <= int(txt) <= 1_000_000):
+        await message.answer("❌ Введи целое число от 1 до 1 000 000:"); return
+    await state.update_data(promo_amount=int(txt))
+    await state.set_state(AdminSt.promo_uses)
+    await message.answer("👥 Сколько активаций? (сколько людей смогут ввести код)")
+
+
+@router.message(AdminSt.promo_uses)
+async def msg_promo_uses(message: Message, state: FSMContext) -> None:
+    if not _is_admin(message.from_user.username if message.from_user else None):
+        return
+    txt = (message.text or "").strip()
+    if not txt.isdigit() or not (1 <= int(txt) <= 100_000):
+        await message.answer("❌ Введи целое число от 1 до 100 000:"); return
+    await state.update_data(promo_uses=int(txt))
+    await state.set_state(AdminSt.promo_code)
+    await message.answer("🔤 Код: латиница и цифры, 3–32 символа. Или отправь «-», и я сгенерирую сам.")
+
+
+@router.message(AdminSt.promo_code)
+async def msg_promo_code_admin(message: Message, bot: Bot, state: FSMContext, session: AsyncSession) -> None:
+    if not _is_admin(message.from_user.username if message.from_user else None):
+        return
+    data = await state.get_data()
+    raw = (message.text or "").strip()
+    code = None
+    if raw != "-":
+        code = normalize_promo_code(raw)
+        if code is None:
+            await message.answer("❌ Код: 3–32 символа, латиница, цифры, _ или -. Попробуй ещё раз или «-»:")
+            return
+    try:
+        promo = await promo_create(session, message.from_user.id, data["promo_amount"],
+                                   data["promo_uses"], code)
+    except ValueError as e:
+        await message.answer(f"❌ {e}. Введи другой код или «-»:")
+        return
+    await log_event(session, "PROMO_CREATE", message.from_user.id,
+                    {"code": promo.code, "amount": promo.amount, "uses": promo.max_uses})
+    await session.commit()
+    await state.clear()
+    await _send_promo_card(bot, message, promo, after_menu=admin_menu())
