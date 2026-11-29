@@ -190,7 +190,9 @@ async def _single(session: AsyncSession, user: User, game: str, bet_raw: Any, pa
         if side not in ("heads", "tails"):
             raise ApiError(400, "Выбери орёл или решку")
         roll = "heads" if _rng.random() < 0.5 else "tails"
-        mult = 2.0 if roll == side else 0.0
+        if roll == side and not cg.keep_win(_rng):
+            roll = "tails" if side == "heads" else "heads"
+        mult = 1.8 if roll == side else 0.0
         out = await _settle(session, user, game, bet, roll, mult)
         return {"roll": roll, **out}
 
@@ -198,21 +200,20 @@ async def _single(session: AsyncSession, user: User, game: str, bet_raw: Any, pa
         bet = _bet(bet_raw, CLASSIC_MIN_BET, user.balance)
         guess = _int(params.get("guess"), "число", 1, 6)
         roll = _rng.randint(1, 6)
-        if roll == guess:
-            mult = 5.0
-        elif abs(roll - guess) == 1:
-            mult = 1.0
-        else:
-            mult = 0.0
+        if roll == guess and not cg.keep_win(_rng):
+            roll = _rng.choice([x for x in range(1, 7) if x != guess])
+        mult = 5.0 if roll == guess else 0.0  # соседнее число больше не возвращает ставку
         out = await _settle(session, user, game, bet, f"roll:{roll},guess:{guess}", mult)
         return {"roll": roll, **out}
 
     if game == "slots":
         bet = _bet(bet_raw, CLASSIC_MIN_BET, user.balance)
         reels = [_rng.choice(MINI_SLOT_SYMS) for _ in range(3)]
+        if reels[0] == reels[1] == reels[2] and not cg.keep_win(_rng):
+            reels[2] = _rng.choice([s for s in MINI_SLOT_SYMS if s != reels[0]])
         all3 = reels[0] == reels[1] == reels[2]
         two = not all3 and (reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2])
-        mult = 10.0 if all3 else 2.0 if two else 0.0
+        mult = 10.0 if all3 else 0.5 if two else 0.0
         out = await _settle(session, user, game, bet, "|".join(reels), mult)
         return {"reels": reels, **out}
 
@@ -224,14 +225,14 @@ async def _single(session: AsyncSession, user: User, game: str, bet_raw: Any, pa
             pick = _int(params.get("number"), "число", 0, 36)
         elif kind not in ("red", "black", "even", "odd"):
             raise ApiError(400, "Неизвестная ставка на рулетке")
-        spin = cg.roulette_spin(_rng)
+        spin = cg.roulette_spin_for(kind, pick, _rng)
         won, mult = cg.roulette_win(kind, pick, spin)
         out = await _settle(session, user, game, bet, f"{spin}:{kind}", mult)
         return {"spin": spin, **out}
 
     if game == "joker":
         bet = _bet(bet_raw, NEW_MIN_BET, user.balance)
-        card = cg.joker_draw(_rng)
+        card = cg.joker_draw_for(_rng)
         out = await _settle(session, user, game, bet, card, cg.joker_multiplier(card))
         return {"card": card, **out}
 

@@ -1471,7 +1471,7 @@ const outcomeIcon = (won, push) => won ? ico("check") : push ? ico("hit") : ico(
    ЭКРАНЫ
    ════════════════════════════════════════════════════════════ */
 const GAMES = [
-  { id: "coinflip",  ico: "coin",      name: "Монетка",  desc: "Орёл или решка ×2" },
+  { id: "coinflip",  ico: "coin",      name: "Монетка",  desc: "Орёл или решка ×1.8" },
   { id: "dice",      ico: "dice",      name: "Кубик",    desc: "Точное число ×5" },
   { id: "slots",     ico: "slots",     name: "Слоты",    desc: "Три в ряд ×10" },
   { id: "mines",     ico: "mines",     name: "Мины",     desc: "Открывай клетки" },
@@ -1573,7 +1573,7 @@ function screenCoinflip(g) {
     <div class="btn-row" style="margin-top:10px">
       <button class="btn ghost" data-side="heads">Орёл</button>
       <button class="btn ghost" data-side="tails">Решка</button>
-    </div>`, { cls: "t-coin", sub: "Орёл или решка · выплата ×2" });
+    </div>`, { cls: "t-coin", sub: "Орёл или решка · выплата ×1.8" });
 }
 function bindCoinflip() {
   coinSide = null;
@@ -1764,7 +1764,7 @@ function screenDice(g) {
   return gameShell(g, `
     <div class="die-stage"><canvas id="die" class="die-cv"></canvas></div>
     ${betBlock()}
-    <p class="muted" style="margin:14px 0 0">Точное число ×5, соседнее ×1</p>
+    <p class="muted" style="margin:14px 0 0">Точное число ×5, остальное проигрыш</p>
     <div class="kinds">${[1,2,3,4,5,6].map(n => `<button data-num="${n}">${n}</button>`).join("")}</div>`, { cls: "t-dice", sub: "Точное число ×5 · соседнее ×1" });
 }
 function bindDice() {

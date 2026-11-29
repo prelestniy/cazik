@@ -14,6 +14,7 @@ from sqlalchemy import select, func, and_, or_, case, update
 
 from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim, Treasury
 from config import ADMIN_USERNAMES
+import casino_games as cg
 
 log = logging.getLogger(__name__)
 
@@ -228,8 +229,8 @@ async def find_user_admin(session: AsyncSession, query: str) -> Optional[User]:
 #  GAME SERVICE
 # ═══════════════════════════════════════════════════════
 
-# VIP даёт +5% к каждому выигрышу (множитель к базовому коэффициенту)
-VIP_MULT = 1.05
+# VIP не меняет шансы и выплаты: только меньший минимум вывода (WITHDRAW_MIN_VIP).
+VIP_MULT = 1.0
 
 
 def _vip(user: User) -> float:
@@ -274,8 +275,10 @@ async def _commit_game(session: AsyncSession, user: User, game_type: str,
 async def play_coinflip(session: AsyncSession, user: User,
                         bet: int, choice: str) -> GameOut:
     roll = "heads" if random.random() < 0.5 else "tails"
+    if roll == choice and not cg.keep_win(random):
+        roll = "tails" if choice == "heads" else "heads"
     won = roll == choice
-    mult = (2.0 * _vip(user)) if won else 0.0
+    mult = (1.8 * _vip(user)) if won else 0.0  # шанс 50%, выплата ×1.8: преимущество казны ~10%
     payout = int(bet * mult)
     return await _commit_game(session, user, "COINFLIP", bet, roll, payout, won)
 
@@ -283,15 +286,11 @@ async def play_coinflip(session: AsyncSession, user: User,
 async def play_dice(session: AsyncSession, user: User,
                     bet: int, guess: int) -> GameOut:
     roll = random.randint(1, 6)
+    if roll == guess and not cg.keep_win(random):
+        roll = random.choice([x for x in range(1, 7) if x != guess])
     exact = roll == guess
-    adjacent = not exact and abs(roll - guess) == 1
-    if exact:
-        mult = 5.0 * _vip(user)
-    elif adjacent:
-        mult = 1.0 * _vip(user)
-    else:
-        mult = 0.0
-    won = exact or adjacent
+    mult = (5.0 * _vip(user)) if exact else 0.0  # соседнее число больше не возвращает ставку
+    won = exact
     payout = int(bet * mult)
     result_str = f"roll:{roll},guess:{guess}"
     return await _commit_game(session, user, "DICE", bet, result_str, payout, won)
@@ -299,15 +298,17 @@ async def play_dice(session: AsyncSession, user: User,
 
 async def play_slots(session: AsyncSession, user: User, bet: int) -> GameOut:
     reels = [random.choice(SLOT_SYMS) for _ in range(3)]
+    if reels[0] == reels[1] == reels[2] and not cg.keep_win(random):
+        reels[2] = random.choice([s for s in SLOT_SYMS if s != reels[0]])
     all3 = reels[0] == reels[1] == reels[2]
     two  = not all3 and (reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2])
     if all3:
         mult = 10.0 * _vip(user)
     elif two:
-        mult = 2.0 * _vip(user)
+        mult = 0.5 * _vip(user)  # два одинаковых — возврат половины, это проигрыш
     else:
         mult = 0.0
-    won = all3 or two
+    won = all3
     payout = int(bet * mult)
     out = await _commit_game(session, user, "SLOTS", bet, "|".join(reels), payout, won)
     out.reels = reels
@@ -544,7 +545,7 @@ async def process_payment(session: AsyncSession, user: User,
 # ═══════════════════════════════════════════════════════
 
 WITHDRAW_MIN      = 2000                     # обычный минимум, очки
-WITHDRAW_MIN_VIP  = 1200                     # минимум для VIP
+WITHDRAW_MIN_VIP  = 1000                     # минимум для VIP
 WITHDRAW_COOLDOWN = timedelta(hours=24)      # одна заявка в сутки
 # ДОПУЩЕНИЯ:
 #  - "в сутки" = скользящие 24 часа от последней поданной заявки (не календарные сутки).
@@ -689,7 +690,7 @@ def vip_mult(user: User) -> float:
 
 
 def calc_payout(user: User, bet: int, base_mult: float) -> int:
-    """VIP +5% только к выигрышу. При ×1 (возврат) и проигрыше бонуса нет."""
+    """VIP-бонуса к выплатам нет (VIP_MULT = 1.0). Оставлено на случай, если бонус вернут."""
     if base_mult > 1.0:
         return int(bet * base_mult * vip_mult(user))
     return int(bet * base_mult)
