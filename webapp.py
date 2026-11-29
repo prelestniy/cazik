@@ -196,6 +196,13 @@ def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str]) -
     async def h_admin_reset(session, ctx, request, body):
         return await mp.admin_reset(session, ctx.actor, ctx.username, _route_id(request))
 
+    async def h_admin_treasury(session, ctx, request, body):
+        return await mp.admin_treasury(session)
+
+    @admin_write
+    async def h_admin_treasury_wd(session, ctx, request, body):
+        return await mp.admin_treasury_withdraw(session, ctx.actor, ctx.username, body.get("amount"))
+
     @admin_write
     async def h_admin_wd(session, ctx, request, body):
         return await mp.admin_withdrawal(session, ctx.actor, ctx.username, _route_id(request),
@@ -211,6 +218,9 @@ def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str]) -
     app.router.add_post("/api/me/nft", ep(h_nft, bucket="nft", per_sec=2))
 
     app.router.add_get("/api/admin/stats", ep(h_admin_stats, admin=True, bucket="adm", per_sec=10))
+    app.router.add_get("/api/admin/treasury", ep(h_admin_treasury, admin=True, bucket="adm", per_sec=10))
+    app.router.add_post("/api/admin/treasury/withdraw",
+                        ep(h_admin_treasury_wd, admin=True, bucket="adm", per_sec=10))
     app.router.add_get("/api/admin/users", ep(h_admin_users, admin=True, bucket="adm", per_sec=10))
     app.router.add_get("/api/admin/users/{id}", ep(h_admin_user, admin=True, bucket="adm", per_sec=10))
     app.router.add_post("/api/admin/users/{id}/balance", ep(h_admin_balance, admin=True, bucket="adm", per_sec=10))

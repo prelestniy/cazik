@@ -159,3 +159,12 @@ class AdminLog(Base):
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+
+class Treasury(Base):
+    """Казна бота: сюда падают все проигрыши игроков. Одна строка с id=1.
+    backfilled — прошлые проигрыши уже перенесены (перенос делается один раз)."""
+    __tablename__ = "treasury"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    balance: Mapped[int] = mapped_column(BigInteger, default=0)
+    backfilled: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -3,15 +3,16 @@
 
 from __future__ import annotations
 import random
+import re
 import logging
 from datetime import datetime, timedelta
 from dataclasses import dataclass
 from typing import Optional, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, or_, case
+from sqlalchemy import select, func, and_, or_, case, update
 
-from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim
+from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim, Treasury
 from config import ADMIN_USERNAMES
 
 log = logging.getLogger(__name__)
@@ -126,6 +127,54 @@ async def _add_tx(session: AsyncSession, uid: int, tx_type: str,
                             payment_charge_id=charge_id))
 
 
+# ═══════════════════════════════════════════════════════
+#  КАЗНА: сюда попадают все проигрыши игроков
+# ═══════════════════════════════════════════════════════
+TREASURY_ID = 1
+_BET_PAYOUT = re.compile(r"bet:(\d+) payout:(\d+)")
+
+
+def loss_from_description(desc: Optional[str]) -> int:
+    """Сколько игрок проиграл в одной игре по описанию GAME_* транзакции: bet − payout, но не меньше 0."""
+    m = _BET_PAYOUT.search(desc or "")
+    if not m:
+        return 0
+    return max(int(m.group(1)) - int(m.group(2)), 0)
+
+
+async def treasury_add(session: AsyncSession, amount: int) -> None:
+    """Атомарно прибавляет к казне. Вызывается в той же транзакции, что и игра."""
+    if amount <= 0:
+        return
+    await session.execute(update(Treasury).where(Treasury.id == TREASURY_ID)
+                          .values(balance=Treasury.balance + amount))
+
+
+async def backfill_treasury(session: AsyncSession) -> int:
+    """Однократно переносит в казну проигрыши, сделанные до её появления.
+    Берём GAME_LOSS из транзакций: сброс аккаунта стирает GameResult, а транзакции остаются.
+    Флаг backfilled не даёт посчитать дважды. Возвращает сумму, перенесённую сейчас."""
+    row = (await session.execute(select(Treasury).where(Treasury.id == TREASURY_ID)
+                                 .with_for_update())).scalar_one_or_none()
+    if row is None:
+        row = Treasury(id=TREASURY_ID, balance=0, backfilled=False)
+        session.add(row)
+        await session.flush()
+    if row.backfilled:
+        return 0
+    descs = (await session.execute(select(Transaction.description)
+                                   .where(Transaction.type == "GAME_LOSS"))).scalars().all()
+    total = sum(loss_from_description(d) for d in descs)
+    row.balance += total
+    row.backfilled = True
+    return total
+
+
+async def treasury_balance(session: AsyncSession) -> int:
+    row = (await session.execute(select(Treasury).where(Treasury.id == TREASURY_ID))).scalar_one_or_none()
+    return int(row.balance) if row else 0
+
+
 async def admin_grant(session: AsyncSession, uid: int, amount: int, by: int) -> User:
     user = await get_user_by_id(session, uid)
     user.balance += amount
@@ -206,6 +255,8 @@ async def _commit_game(session: AsyncSession, user: User, game_type: str,
     delta = payout - bet
     new_streak = user.win_streak + 1 if won else 0
     user.balance += delta
+    if delta < 0:
+        await treasury_add(session, -delta)  # проигрыш уходит в казну
     user.total_games += 1
     if won:
         user.total_wins += 1
