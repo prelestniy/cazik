@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+from datetime import timedelta
 from typing import Optional
 
 from aiogram import Router, F, Bot
@@ -17,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import ADMIN_USERNAMES, NFT_CONTACT, MINIAPP_BASE, BOT_TOKEN
 from miniapp_auth import make_login_token
-from models import User, SessionMaker, Withdrawal, NftClaim
+from models import User, SessionMaker, Withdrawal, NftClaim, AdminMessage, GameConfig, ApiRequest
+from sqlalchemy import select
 from services import (
     # user
     get_rank, get_leaderboard, get_transactions, find_user_admin, get_user_by_id,
@@ -953,21 +955,7 @@ async def msg_withdraw_amount(message: Message, bot: Bot, db_user: User, state: 
         return
 
     # уведомляем админов с кнопками; если никто не получил — заявку не создаём
-    text = (
-        f"💸 <b>Заявка на вывод #{w.id}</b>\n"
-        f"👤 {html.escape(fmt_username(db_user))} (tg: <code>{db_user.telegram_id}</code>)\n"
-        f"💰 Сумма: <b>{fmt_bal(w.amount)} очков</b>\n"
-        f"⭐ VIP: {'да' if db_user.is_vip else 'нет'}"
-    )
-    sent = 0
-    for adm in await get_admin_users(session):
-        try:
-            await bot.send_message(adm.telegram_id, text, parse_mode="HTML",
-                                   reply_markup=withdraw_decision(w.id))
-            sent += 1
-        except Exception as exc:
-            log.warning("withdraw notify failed admin=%s: %s", adm.telegram_id, exc)
-
+    sent = await send_request_card(bot, session, "withdraw", w.id)
     if sent == 0:
         await session.rollback()
         await state.clear()
@@ -1004,14 +992,10 @@ async def cb_withdraw_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession)
                     cq.from_user.id, {"wid": w.id, "amount": w.amount})
     await session.commit()
 
-    # убираем кнопки и дописываем решение в сообщение админа
-    verdict = "✅ Одобрено" if approve else "❌ Отклонено, очки возвращены"
-    base = html.escape(cq.message.text or "")
-    try:
-        await cq.message.edit_text(f"{base}\n\n{verdict} @{cq.from_user.username or cq.from_user.id}",
-                                   parse_mode="HTML")
-    except TelegramBadRequest:
-        pass
+    # у всех админов убираем кнопки и дописываем, кто решил
+    verdict = (f"✅ Принято {_by(cq)}" if approve
+               else f"❌ Отклонено {_by(cq)}, очки возвращены")
+    await _resolve_admin_messages(bot, session, "withdraw", w.id, verdict, cq.message)
 
     # ответ юзеру
     try:
@@ -1030,21 +1014,30 @@ async def cb_withdraw_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession)
 #  FREE NFT (админ одобряет; после отказа можно подать снова)
 # ═══════════════════════════════════════════════════════
 
-async def _notify_admins(bot: Bot, session: AsyncSession, text: str, markup) -> int:
-    """Отправляет сообщение всем админам, возвращает сколько доставлено."""
+def _by(cq: CallbackQuery) -> str:
+    """Кто решил: @username или id, если username нет."""
+    u = cq.from_user.username
+    return f"@{u}" if u else str(cq.from_user.id)
+
+
+async def _notify_admins(bot: Bot, session: AsyncSession, kind: str, rid: int, text: str, markup) -> int:
+    """Шлёт карточку всем админам и запоминает каждое сообщение, чтобы потом обновить его у всех.
+    Возвращает, сколько админов получили карточку."""
     sent = 0
     for adm in await get_admin_users(session):
         try:
-            await bot.send_message(adm.telegram_id, text, parse_mode="HTML", reply_markup=markup)
-            sent += 1
+            msg = await bot.send_message(adm.telegram_id, text, parse_mode="HTML", reply_markup=markup)
         except Exception as exc:
             log.warning("notify admin failed admin=%s: %s", adm.telegram_id, exc)
+            continue
+        session.add(AdminMessage(kind=kind, rid=rid, chat_id=adm.telegram_id,
+                                 message_id=msg.message_id, text=text))
+        sent += 1
     return sent
 
 
-async def notify_mini_request(bot: Bot, session: AsyncSession, kind: str, rid: int) -> int:
-    """Заявка из мини-аппа приходит админам тем же текстом и с теми же кнопками, что и из бота.
-    Возвращает, сколько админов получили сообщение (0 — заявку нужно откатить)."""
+async def _request_card(session: AsyncSession, kind: str, rid: int) -> tuple[str, object]:
+    """Текст и кнопки карточки заявки. Одинаковые для бота и мини-аппа."""
     if kind == "withdraw":
         w = await session.get(Withdrawal, rid)
         user = await session.get(User, w.user_id)
@@ -1054,18 +1047,115 @@ async def notify_mini_request(bot: Bot, session: AsyncSession, kind: str, rid: i
             f"💰 Сумма: <b>{fmt_bal(w.amount)} очков</b>\n"
             f"⭐ VIP: {'да' if user.is_vip else 'нет'}"
         )
-        markup = withdraw_decision(w.id)
-    else:
-        claim = await session.get(NftClaim, rid)
-        user = await session.get(User, claim.user_id)
-        resubmit = len(await get_nft_claims(session, user.id)) > 1
-        text = (
-            f"🎁 <b>Заявка на бесплатный NFT #{claim.id}</b>"
-            f"{' (повторная)' if resubmit else ''}\n"
-            f"👤 {html.escape(fmt_username(user))} (tg: <code>{user.telegram_id}</code>)"
-        )
-        markup = nft_decision(claim.id, allow_deny=resubmit)
-    return await _notify_admins(bot, session, text, markup)
+        return text, withdraw_decision(w.id)
+    claim = await session.get(NftClaim, rid)
+    user = await session.get(User, claim.user_id)
+    resubmit = len(await get_nft_claims(session, user.id)) > 1
+    text = (
+        f"🎁 <b>Заявка на бесплатный NFT #{claim.id}</b>"
+        f"{' (повторная)' if resubmit else ''}\n"
+        f"👤 {html.escape(fmt_username(user))} (tg: <code>{user.telegram_id}</code>)"
+    )
+    return text, nft_decision(claim.id, allow_deny=resubmit)
+
+
+async def send_request_card(bot: Bot, session: AsyncSession, kind: str, rid: int,
+                            verdict: str | None = None) -> int:
+    """Заявка (вывод или NFT) уходит админам тем же текстом и с теми же кнопками,
+    откуда бы ни была подана. verdict — уже готовое решение: тогда карточка без кнопок.
+    Возвращает, сколько админов получили (0 — заявку нужно откатить)."""
+    text, markup = await _request_card(session, kind, rid)
+    if verdict:
+        return await _notify_admins(bot, session, kind, rid, f"{text}\n\n{verdict}", None)
+    return await _notify_admins(bot, session, kind, rid, text, markup)
+
+
+async def notify_mini_request(bot: Bot, session: AsyncSession, kind: str, rid: int) -> int:
+    """Вызывается из мини-аппа (webapp.py)."""
+    return await send_request_card(bot, session, kind, rid)
+
+
+async def _edit_admin_card(bot: Bot, chat_id: int, message_id: int, text: str) -> None:
+    try:
+        await bot.edit_message_text(text=text, chat_id=chat_id, message_id=message_id,
+                                    parse_mode="HTML", reply_markup=None)
+    except TelegramBadRequest as exc:
+        log.info("admin card edit skipped chat=%s msg=%s: %s", chat_id, message_id, exc)
+    except Exception as exc:
+        log.warning("admin card edit failed chat=%s msg=%s: %s", chat_id, message_id, exc)
+
+
+async def _resolve_admin_messages(bot: Bot, session: AsyncSession, kind: str, rid: int,
+                                  verdict: str, current=None) -> None:
+    """После решения: у всех админов, которым ушла заявка, убираем кнопки и дописываем, кто решил.
+    current — сообщение, с которого нажали кнопку (на случай старых карточек без учёта)."""
+    rows = (await session.execute(select(AdminMessage).where(
+        AdminMessage.kind == kind, AdminMessage.rid == rid))).scalars().all()
+    done = set()
+    for row in rows:
+        await _edit_admin_card(bot, row.chat_id, row.message_id, f"{row.text}\n\n{verdict}")
+        done.add((row.chat_id, row.message_id))
+    if current is not None and (current.chat.id, current.message_id) not in done:
+        base = html.escape(getattr(current, "text", None) or "")
+        await _edit_admin_card(bot, current.chat.id, current.message_id, f"{base}\n\n{verdict}")
+
+
+BACKFILL_KEY = "admin_requests_backfill"
+
+
+DECIDED_VERDICT = {
+    ("withdraw", "APPROVED"): "✅ Принято",
+    ("withdraw", "REJECTED"): "❌ Отклонено, очки возвращены",
+    ("nft", "APPROVED"): "✅ Принято",
+    ("nft", "REJECTED"): "❌ Отклонено",
+    ("nft", "DENIED"): "🚫 Отказано полностью",
+}
+
+
+async def _submitted_in_app(session: AsyncSession, user_id: int, created_at) -> bool:
+    """Заявка подана в мини-аппе: в эту минуту от игрока есть запись идемпотентности мини-аппа.
+    Бот такие записи не пишет, поэтому заявки из бота сюда не попадают."""
+    user = await session.get(User, user_id)
+    lo, hi = created_at - timedelta(seconds=60), created_at + timedelta(seconds=60)
+    hit = (await session.execute(select(ApiRequest.id).where(
+        ApiRequest.actor_key == user.telegram_id,
+        ApiRequest.created_at.between(lo, hi)).limit(1))).first()
+    return hit is not None
+
+
+async def backfill_admin_requests(bot: Bot, session: AsyncSession) -> int:
+    """Разовая рассылка заявок, поданных в мини-аппе: висящих — с кнопками, уже решённых — с итогом.
+    Заявки из бота не дублируются: у них уже есть сообщения админам.
+    Флаг ставится, только если всем подходящим заявкам удалось дойти хотя бы до одного админа."""
+    flag = (await session.execute(select(GameConfig).where(GameConfig.key == BACKFILL_KEY))).scalar_one_or_none()
+    if flag is not None:
+        return 0
+    rows = [("withdraw", w) for w in (await session.execute(
+        select(Withdrawal).order_by(Withdrawal.id))).scalars()]
+    rows += [("nft", c) for c in (await session.execute(
+        select(NftClaim).order_by(NftClaim.id))).scalars()]
+    sent_requests = 0
+    all_delivered = True
+    for kind, obj in rows:
+        if obj.status == "PENDING":
+            verdict = None
+        elif (kind, obj.status) in DECIDED_VERDICT:
+            verdict = DECIDED_VERDICT[(kind, obj.status)]
+        else:
+            continue
+        if not await _submitted_in_app(session, obj.user_id, obj.created_at):
+            continue
+        tracked = (await session.execute(select(AdminMessage.id).where(
+            AdminMessage.kind == kind, AdminMessage.rid == obj.id).limit(1))).first()
+        if tracked is not None:
+            continue
+        if await send_request_card(bot, session, kind, obj.id, verdict) > 0:
+            sent_requests += 1
+        else:
+            all_delivered = False
+    if all_delivered:
+        session.add(GameConfig(key=BACKFILL_KEY, value="done", description="Заявки мини-аппа разосланы админам"))
+    return sent_requests
 
 
 def _nft_contact() -> str:
@@ -1104,12 +1194,7 @@ async def cb_nft_start(cq: CallbackQuery, bot: Bot, db_user: User, session: Asyn
         await cq.answer(str(e), show_alert=True)
         return
 
-    admin_text = (
-        f"🎁 <b>Заявка на бесплатный NFT #{claim.id}</b>"
-        f"{' (повторная)' if resubmit else ''}\n"
-        f"👤 {html.escape(fmt_username(db_user))} (tg: <code>{db_user.telegram_id}</code>)"
-    )
-    if await _notify_admins(bot, session, admin_text, nft_decision(claim.id, allow_deny=resubmit)) == 0:
+    if await send_request_card(bot, session, "nft", claim.id) == 0:
         await session.rollback()  # заявку не создаём, чтобы юзер мог попробовать позже
         await cq.answer("❌ Заявка не отправлена: админы недоступны. Попробуй позже.", show_alert=True)
         return
@@ -1158,14 +1243,9 @@ async def _nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> Non
     await log_event(session, f"NFT_{action.upper()}", cq.from_user.id, {"cid": claim.id})
     await session.commit()
 
-    verdict = {"approve": "✅ Одобрено", "reject": "❌ Отклонено",
+    verdict = {"approve": "✅ Принято", "reject": "❌ Отклонено",
                "deny": "🚫 Отказано полностью"}[action]
-    base = html.escape(cq.message.text or "")
-    try:
-        await cq.message.edit_text(f"{base}\n\n{verdict} @{cq.from_user.username or cq.from_user.id}",
-                                   parse_mode="HTML")
-    except TelegramBadRequest:
-        pass
+    await _resolve_admin_messages(bot, session, "nft", claim.id, f"{verdict} {_by(cq)}", cq.message)
 
     user_msgs = {
         "approve": f"Напишите сюда за своим бесплатным NFT: {_nft_contact()}",
