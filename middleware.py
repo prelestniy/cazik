@@ -76,6 +76,10 @@ class RateLimitMiddleware(BaseMiddleware):
     ) -> Any:
         uid = None
         if isinstance(event, Update):
+            # Payments must never be dropped by the rate limiter: Telegram has
+            # already charged the Stars by the time successful_payment arrives.
+            if event.pre_checkout_query or (event.message and event.message.successful_payment):
+                return await handler(event, data)
             if event.message:
                 uid = event.message.from_user.id if event.message.from_user else None
             elif event.callback_query:
