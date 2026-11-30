@@ -617,8 +617,6 @@ def get_shop_item(item_id: str) -> Optional[dict]:
 
 # Покупка на произвольную сумму: 1 звезда = 1 очко.
 CUSTOM_STARS_MIN = 10
-# Верхний предел одного инвойса в XTR. Предположение: 10000, проверить в документации Telegram.
-CUSTOM_STARS_MAX = 10000
 
 
 def make_custom_item(stars: int) -> dict:

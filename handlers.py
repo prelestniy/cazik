@@ -35,7 +35,7 @@ from services import (
     get_daily_tasks, advance_task, advance_top_rank, claim_reward, ensure_tasks,
     # payment
     SHOP_ITEMS, get_shop_item, process_payment,
-    make_custom_item, CUSTOM_STARS_MIN, CUSTOM_STARS_MAX,
+    make_custom_item, CUSTOM_STARS_MIN,
     # fmt
     fmt_bal, fmt_winrate, progress_bar, fmt_time_left, fmt_username,
     # withdraw
@@ -354,7 +354,7 @@ async def cb_buy_custom_start(cq: CallbackQuery, state: FSMContext) -> None:
     await cq.answer()
     await state.set_state(BuySt.amount)
     await cq.message.answer(
-        f"✏️ Введи сумму в звёздах от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX}.\n"
+        f"✏️ Введи сумму в звёздах, минимум {CUSTOM_STARS_MIN}.\n"
         f"1 ⭐ = 1 очко. Оплата через Telegram Stars."
     )
 
@@ -363,11 +363,11 @@ async def cb_buy_custom_start(cq: CallbackQuery, state: FSMContext) -> None:
 async def msg_buy_custom_amount(message: Message, bot: Bot, state: FSMContext) -> None:
     txt = (message.text or "").strip()
     if not txt.isdigit():
-        await message.answer(f"❌ Введи целое число от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX}:")
+        await message.answer(f"❌ Введи целое число, минимум {CUSTOM_STARS_MIN}:")
         return
     stars = int(txt)
-    if stars < CUSTOM_STARS_MIN or stars > CUSTOM_STARS_MAX:
-        await message.answer(f"❌ Сумма должна быть от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX} ⭐:")
+    if stars < CUSTOM_STARS_MIN:
+        await message.answer(f"❌ Сумма должна быть не меньше {CUSTOM_STARS_MIN} ⭐:")
         return
     await state.clear()
     item = make_custom_item(stars)
@@ -406,9 +406,9 @@ async def pre_checkout(pq: PreCheckoutQuery) -> None:
     except Exception:
         payload = {}
     if payload.get("item_id") == "custom":
-        if not (CUSTOM_STARS_MIN <= pq.total_amount <= CUSTOM_STARS_MAX):
+        if pq.total_amount < CUSTOM_STARS_MIN:
             await pq.answer(ok=False,
-                            error_message=f"Сумма должна быть от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX} ⭐")
+                            error_message=f"Сумма должна быть не меньше {CUSTOM_STARS_MIN} ⭐")
             return
     await pq.answer(ok=True)
 
