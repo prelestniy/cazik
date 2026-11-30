@@ -48,7 +48,7 @@ from keyboards import (
 )
 from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, RouletteSt, JokerSt, BjSt, WheelSt, PromoSt
 from services import promo_create, promo_redeem, promo_list, promo_deactivate, normalize_promo_code, fmt_stars, stars_word
-from keyboards import promo_card_kb, admin_promos_kb
+from keyboards import admin_promos_kb
 from keyboards import mines_board, roulette_kinds, bj_actions
 from services import settle_game, calc_payout
 from casino_games import (
@@ -1606,14 +1606,9 @@ def _promo_card(code: str, amount: int, uses: int) -> str:
         f"🎁 <b>ПРОМОКОД НА {fmt_bal(amount)} ⭐</b>\n\n"
         f"🎟 Код: <code>{code}</code>\n"
         f"👥 Активаций: <b>{uses}</b>\n\n"
-        "Жми кнопку ниже или введи код в боте, звёзды сразу на балансе.\n"
+        "Введи код в боте, звёзды сразу на балансе.\n"
         "⚡ Кто первый, тот и забрал!"
     )
-
-
-async def _promo_link(bot: Bot, code: str) -> str:
-    me = await bot.get_me()
-    return f"https://t.me/{me.username}?start=promo_{code}"
 
 
 async def _redeem_promo_and_reply(message: Message, session: AsyncSession, db_user: User, raw: str) -> None:
@@ -1656,12 +1651,10 @@ def _split_args(raw: str) -> list[str]:
 
 
 async def _send_promo_card(bot: Bot, message: Message, promo: Promo, after_menu=None) -> None:
-    link = await _promo_link(bot, promo.code)
-    await message.answer(_promo_card(promo.code, promo.amount, promo.max_uses),
-                         parse_mode="HTML", reply_markup=promo_card_kb(link))
+    await message.answer(_promo_card(promo.code, promo.amount, promo.max_uses), parse_mode="HTML")
     await message.answer(
         f"✅ Промокод <code>{promo.code}</code> создан. Перешли карточку выше в канал: "
-        "кнопка «Активировать» при пересылке сохранится.",
+        "игрокам достаточно ввести код в боте.",
         parse_mode="HTML", reply_markup=after_menu,
     )
 

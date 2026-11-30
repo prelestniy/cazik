@@ -125,13 +125,6 @@ def admin_menu() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def promo_card_kb(url: str) -> InlineKeyboardMarkup:
-    """Кнопка на карточке промокода. URL-кнопка сохраняется и при пересылке в канал."""
-    b = InlineKeyboardBuilder()
-    b.button(text="🎟 Активировать", url=url)
-    return b.as_markup()
-
-
 def admin_promos_kb(promos) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     b.button(text="➕ Создать промокод", callback_data="admin:promo_new")
