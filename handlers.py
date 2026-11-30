@@ -1007,7 +1007,8 @@ async def cb_withdraw_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession)
     # ответ юзеру
     try:
         if approve:
-            msg = f"✅ Вывод <b>{fmt_stars(w.amount)}</b> (заявка #{w.id}) одобрен."
+            contact = f"\nСвязаться: @{cq.from_user.username}" if cq.from_user.username else ""
+            msg = f"✅ Вывод <b>{fmt_stars(w.amount)}</b> (заявка #{w.id}) одобрен.{contact}"
         else:
             msg = (f"❌ Заявка #{w.id} на вывод отклонена. "
                    f"<b>{fmt_stars(w.amount)}</b> вернулись на баланс.")
@@ -1254,8 +1255,10 @@ async def _nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> Non
                "deny": "🚫 Отказано полностью"}[action]
     await _resolve_admin_messages(bot, session, "nft", claim.id, f"{verdict} {_by(cq)}", cq.message)
 
+    # игроку пишем юзернейм админа, который одобрил; если его нет — общий контакт
+    approver = f"@{cq.from_user.username}" if cq.from_user.username else _nft_contact()
     user_msgs = {
-        "approve": f"Напишите сюда за своим бесплатным NFT: {_nft_contact()}",
+        "approve": f"Напишите сюда за своим бесплатным NFT: {approver}",
         "reject": "❌ Заявка на бесплатный NFT отклонена. Можно подать снова.",
         "deny": "NFT увы, но вы не получите.",
     }
