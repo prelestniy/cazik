@@ -35,6 +35,7 @@ from services import (
     get_daily_tasks, advance_task, advance_top_rank, claim_reward, ensure_tasks,
     # payment
     SHOP_ITEMS, get_shop_item, process_payment,
+    make_custom_item, CUSTOM_STARS_MIN, CUSTOM_STARS_MAX,
     # fmt
     fmt_bal, fmt_winrate, progress_bar, fmt_time_left, fmt_username,
     # withdraw
@@ -47,7 +48,7 @@ from keyboards import (
     main_menu, games_menu, back_main, coinflip_choice, dice_choice,
     shop_keyboard, admin_menu, user_manage, back_admin, withdraw_decision, nft_decision,
 )
-from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, RouletteSt, JokerSt, BjSt, WheelSt, PromoSt
+from states import CoinflipSt, DiceSt, SlotsSt, AdminSt, WithdrawSt, MinesSt, RouletteSt, JokerSt, BjSt, WheelSt, PromoSt, BuySt
 from services import promo_create, promo_redeem, promo_list, promo_deactivate, normalize_promo_code, fmt_stars, stars_word
 from keyboards import admin_promos_kb
 from keyboards import mines_board, roulette_kinds, bj_actions
@@ -348,6 +349,38 @@ async def cb_buy_menu(cq: CallbackQuery, db_user: User) -> None:
     await _safe_edit(cq, text, parse_mode="HTML", reply_markup=shop_keyboard())
 
 
+@router.callback_query(F.data == "buy:custom")
+async def cb_buy_custom_start(cq: CallbackQuery, state: FSMContext) -> None:
+    await cq.answer()
+    await state.set_state(BuySt.amount)
+    await cq.message.answer(
+        f"✏️ Введи сумму в звёздах от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX}.\n"
+        f"1 ⭐ = 1 очко. Оплата через Telegram Stars."
+    )
+
+
+@router.message(BuySt.amount)
+async def msg_buy_custom_amount(message: Message, bot: Bot, state: FSMContext) -> None:
+    txt = (message.text or "").strip()
+    if not txt.isdigit():
+        await message.answer(f"❌ Введи целое число от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX}:")
+        return
+    stars = int(txt)
+    if stars < CUSTOM_STARS_MIN or stars > CUSTOM_STARS_MAX:
+        await message.answer(f"❌ Сумма должна быть от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX} ⭐:")
+        return
+    await state.clear()
+    item = make_custom_item(stars)
+    await bot.send_invoice(
+        chat_id=message.from_user.id,
+        title=item["title"],
+        description=f"{stars} виртуальных звёзд",
+        payload=json.dumps({"item_id": "custom"}),
+        currency="XTR",
+        prices=[LabeledPrice(label=item["title"], amount=stars)],
+    )
+
+
 @router.callback_query(F.data.startswith("buy:"))
 async def cb_buy_item(cq: CallbackQuery, bot: Bot) -> None:
     await cq.answer()
@@ -368,6 +401,15 @@ async def cb_buy_item(cq: CallbackQuery, bot: Bot) -> None:
 
 @router.pre_checkout_query()
 async def pre_checkout(pq: PreCheckoutQuery) -> None:
+    try:
+        payload = json.loads(pq.invoice_payload)
+    except Exception:
+        payload = {}
+    if payload.get("item_id") == "custom":
+        if not (CUSTOM_STARS_MIN <= pq.total_amount <= CUSTOM_STARS_MAX):
+            await pq.answer(ok=False,
+                            error_message=f"Сумма должна быть от {CUSTOM_STARS_MIN} до {CUSTOM_STARS_MAX} ⭐")
+            return
     await pq.answer(ok=True)
 
 
@@ -380,7 +422,11 @@ async def on_payment(message: Message, db_user: User, session: AsyncSession) -> 
     except Exception:
         log.error("bad payment payload: %s", payment.invoice_payload)
         return
-    item = get_shop_item(payload.get("item_id", ""))
+    if payload.get("item_id") == "custom":
+        # очки = сумма, которую Telegram реально списал
+        item = make_custom_item(payment.total_amount)
+    else:
+        item = get_shop_item(payload.get("item_id", ""))
     if not item:
         return
     ok = await process_payment(session, db_user, item, charge_id)

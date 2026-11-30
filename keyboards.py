@@ -108,6 +108,7 @@ def shop_keyboard() -> InlineKeyboardMarkup:
     for item in SHOP_ITEMS:
         b.button(text=f"{item['title']} — {item['stars']} ⭐",
                  callback_data=f"buy:{item['id']}")
+    b.button(text="✏️ Своя сумма (от 10 ⭐)", callback_data="buy:custom")
     b.button(text="« Главное меню", callback_data="menu:main")
     b.adjust(1)
     return b.as_markup()

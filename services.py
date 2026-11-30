@@ -615,6 +615,18 @@ def get_shop_item(item_id: str) -> Optional[dict]:
     return next((i for i in SHOP_ITEMS if i["id"] == item_id), None)
 
 
+# Покупка на произвольную сумму: 1 звезда = 1 очко.
+CUSTOM_STARS_MIN = 10
+# Верхний предел одного инвойса в XTR. Предположение: 10000, проверить в документации Telegram.
+CUSTOM_STARS_MAX = 10000
+
+
+def make_custom_item(stars: int) -> dict:
+    """Пакет на произвольную сумму. Очки = оплаченные звёзды."""
+    return {"id": "custom", "title": f"⭐ Пакет {stars} звёзд",
+            "points": stars, "stars": stars, "is_vip": False}
+
+
 async def process_payment(session: AsyncSession, user: User,
                            item: dict, charge_id: str) -> bool:
     # idempotency

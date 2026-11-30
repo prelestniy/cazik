@@ -17,6 +17,10 @@ class WithdrawSt(StatesGroup):
     amount = State()
 
 
+class BuySt(StatesGroup):
+    amount = State()    # своя сумма покупки звёзд
+
+
 class MinesSt(StatesGroup):
     bet = State()
     playing = State()   # поле открыто, мины и открытые клетки лежат в FSM data
