@@ -3020,6 +3020,15 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   });
 }
 
+// Полноэкранный режим: скрывает верхнюю панель Telegram там, где клиент его поддерживает (Bot API 8.0+).
+// Запрос нужен от действия пользователя, поэтому шлём при первом касании. Если метода нет, ничего не делаем.
+(function fullscreenOnce() {
+  const tg = window.Telegram?.WebApp;
+  try { tg?.ready?.(); tg?.expand?.(); } catch (_) {}
+  const go = () => { try { tg?.requestFullscreen?.(); } catch (_) {} };
+  document.addEventListener("pointerdown", go, { once: true });
+})();
+
 (async function init() {
   try {
     await Store.load();
