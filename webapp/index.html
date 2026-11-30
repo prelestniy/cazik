@@ -3024,7 +3024,9 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   try {
     await Store.load();
   } catch (e) {
-    document.body.innerHTML = `<div class="view" style="padding:48px 20px;text-align:center"><h2>Открой игру из бота</h2><p class="muted">${esc(e.message)}</p></div>`;
+    // TEMP-диагностика для отладки мини-аппа: убрать после того, как вход заработает
+    const diag = `sdk:${window.Telegram?.WebApp ? "да" : "нет"} hash:${location.hash.length} sdkInit:${window.Telegram?.WebApp?.initData ? "да" : "нет"}`;
+    document.body.innerHTML = `<div class="view" style="padding:48px 20px;text-align:center"><h2>Открой игру из бота</h2><p class="muted">${esc(e.message)}</p><p class="muted" style="font-size:12px">${esc(diag)}</p></div>`;
     return;
   }
   renderBalance();
