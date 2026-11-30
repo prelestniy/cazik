@@ -124,10 +124,11 @@ async def cb_menu_play(cq: CallbackQuery) -> None:
         await cq.answer("Мини-апп пока не настроен", show_alert=True)
         return
     await cq.answer()
-    # web_app-кнопка открывает мини-апп внутри Telegram и передаёт подписанный initData
+    # web_app-кнопка открывает мини-апп внутри Telegram. В адрес добавляем подписанный токен входа:
+    # некоторые клиенты (например, respegram) не передают initData при запуске
     app_kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🎰 Открыть игру",
-                             web_app=WebAppInfo(url=f"{MINIAPP_BASE}/app")),
+                             web_app=WebAppInfo(url=_login_url("/app", cq.from_user.id))),
     ]])
     await cq.message.answer(
         "🎰 <b>Игра</b>\n\nНажми кнопку, мини-апп откроется прямо в Telegram.",
@@ -653,7 +654,7 @@ async def cmd_admin(message: Message) -> None:
     kb = admin_menu()
     if _play_enabled():
         app_btn = InlineKeyboardButton(text="🖥 Открыть админку",
-                                       web_app=WebAppInfo(url=f"{MINIAPP_BASE}/admin-app"))
+                                       web_app=WebAppInfo(url=_login_url("/admin-app", message.from_user.id)))
         kb = InlineKeyboardMarkup(inline_keyboard=[[app_btn], *kb.inline_keyboard])
     await message.answer("🛠 <b>Панель администратора</b>\n\nВыберите действие:",
                          parse_mode="HTML", reply_markup=kb)
