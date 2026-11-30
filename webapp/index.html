@@ -1343,8 +1343,20 @@ const LOGIN_LINK = (() => {
   return token;
 })();
 
+// initData берём из SDK, а если SDK не успел его выставить — из фрагмента URL.
+// Telegram при запуске web_app-кнопки кладёт туда #tgWebAppData=<initData>.
+function getInitData() {
+  const fromSdk = window.Telegram?.WebApp?.initData || "";
+  if (fromSdk) return fromSdk;
+  try {
+    return new URLSearchParams(location.hash.replace(/^#/, "")).get("tgWebAppData") || "";
+  } catch (_) {
+    return "";
+  }
+}
+
 function authHeader() {
-  const initData = window.Telegram?.WebApp?.initData || "";
+  const initData = getInitData();
   if (initData) return "tma " + initData;
   if (LOGIN_LINK) return "tgt " + LOGIN_LINK;
   return "";
