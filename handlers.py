@@ -10,7 +10,8 @@ from datetime import timedelta
 from typing import Optional
 
 from aiogram import Router, F, Bot
-from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import (Message, CallbackQuery, LabeledPrice, PreCheckoutQuery,
+                           InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo)
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
@@ -123,13 +124,14 @@ async def cb_menu_play(cq: CallbackQuery) -> None:
         await cq.answer("Мини-апп пока не настроен", show_alert=True)
         return
     await cq.answer()
-    link = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🎰 Открыть игру", url=_login_url("/app", cq.from_user.id)),
+    # web_app-кнопка открывает мини-апп внутри Telegram и передаёт подписанный initData
+    app_kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎰 Открыть игру",
+                             web_app=WebAppInfo(url=f"{MINIAPP_BASE}/app")),
     ]])
     await cq.message.answer(
-        "🎰 <b>Игра открыта по ссылке</b>\n\n"
-        "Ссылка действует 10 минут. Когда истечёт — нажми «Играть» в меню ещё раз.",
-        parse_mode="HTML", reply_markup=link)
+        "🎰 <b>Игра</b>\n\nНажми кнопку, мини-апп откроется прямо в Telegram.",
+        parse_mode="HTML", reply_markup=app_kb)
 
 
 @router.callback_query(F.data == "menu:main")
@@ -651,7 +653,7 @@ async def cmd_admin(message: Message) -> None:
     kb = admin_menu()
     if _play_enabled():
         app_btn = InlineKeyboardButton(text="🖥 Открыть админку",
-                                       url=_login_url("/admin-app", message.from_user.id))
+                                       web_app=WebAppInfo(url=f"{MINIAPP_BASE}/admin-app"))
         kb = InlineKeyboardMarkup(inline_keyboard=[[app_btn], *kb.inline_keyboard])
     await message.answer("🛠 <b>Панель администратора</b>\n\nВыберите действие:",
                          parse_mode="HTML", reply_markup=kb)
