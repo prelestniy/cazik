@@ -989,7 +989,7 @@ async def cb_withdraw_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession)
         await session.rollback()
         await cq.answer("Заявка уже обработана", show_alert=True)
         try:
-            await cq.message.edit_reply_markup(reply_markup=None)
+            await cq.message.edit_reply_markup(reply_markup=NO_KEYBOARD)
         except TelegramBadRequest:
             pass
         return
@@ -1083,10 +1083,13 @@ async def notify_mini_request(bot: Bot, session: AsyncSession, kind: str, rid: i
     return await send_request_card(bot, session, kind, rid)
 
 
+NO_KEYBOARD = InlineKeyboardMarkup(inline_keyboard=[])  # пустая клавиатура реально снимает кнопки
+
+
 async def _edit_admin_card(bot: Bot, chat_id: int, message_id: int, text: str) -> None:
     try:
         await bot.edit_message_text(text=text, chat_id=chat_id, message_id=message_id,
-                                    parse_mode="HTML", reply_markup=None)
+                                    parse_mode="HTML", reply_markup=NO_KEYBOARD)
     except TelegramBadRequest as exc:
         log.info("admin card edit skipped chat=%s msg=%s: %s", chat_id, message_id, exc)
     except Exception as exc:
@@ -1242,7 +1245,7 @@ async def _nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> Non
         await session.rollback()
         await cq.answer("Заявка уже обработана", show_alert=True)
         try:
-            await cq.message.edit_reply_markup(reply_markup=None)
+            await cq.message.edit_reply_markup(reply_markup=NO_KEYBOARD)
         except TelegramBadRequest:
             pass
         return
