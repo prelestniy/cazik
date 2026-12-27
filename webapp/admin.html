@@ -93,6 +93,13 @@
       <div class="tr-bal"><span id="trBal">—</span> ★</div>
       <div class="tr-row"><input id="trAmt" type="number" inputmode="numeric" placeholder="Сумма, ★"><button id="trOut" class="ok">Вывести</button></div>
     </div>
+    <div class="block treasury">
+      <h3>Реально пополнено (Stars)</h3>
+      <div class="tr-bal"><span id="depTotal">—</span> ★</div>
+      <div class="muted" id="depMeta" style="margin-top:6px"></div>
+      <div class="list" id="depList" style="margin-top:12px"></div>
+      <button id="depMore" class="hidden" style="width:100%;margin-top:12px">Показать ещё</button>
+    </div>
     <input class="search" id="q" placeholder="Поиск по имени или ID">
         <div class="list" id="list"></div>
     <button id="more" class="hidden" style="width:100%;margin-top:12px">Показать ещё</button>
@@ -361,8 +368,37 @@ async function loadTreasury() {
   $("#trBal").textContent = fmt(t.balance);
 }
 
+const DEP_LIMIT = 20;
+let depOffset = 0;
+async function loadDeposits(reset) {
+  if (reset) depOffset = 0;
+  const r = await api("GET", "/api/admin/deposits?" + new URLSearchParams({ limit: DEP_LIMIT, offset: depOffset }));
+  $("#depTotal").textContent = fmt(r.total);
+  $("#depMeta").textContent = r.players ? r.players + " игроков с пополнениями" : "Пополнений пока нет";
+  const html = r.items.map(u => `<div class="item">
+      <div class="avatar">${esc((u.name || "?").trim().charAt(0).toUpperCase())}</div>
+      <div class="grow">
+        <div class="name">${esc(u.name)}</div>
+        <div class="sub">ID ${esc(u.id)}${u.username ? " · @" + esc(u.username) : ""} · покупок ${u.count}</div>
+      </div>
+      <div class="bal">${fmt(u.total)} ★</div>
+    </div>`).join("");
+  if (reset) $("#depList").innerHTML = html;
+  else $("#depList").insertAdjacentHTML("beforeend", html);
+  depOffset += r.items.length;
+  $("#depMore").classList.toggle("hidden", depOffset >= r.players);
+}
+$("#depMore").addEventListener("click", () => loadDeposits(false).catch(e => toast(e.message, true)));
+
 renderList().catch(e => toast(e.message, true));
 loadTreasury().catch(e => toast(e.message, true));
+loadDeposits(true).catch(e => toast(e.message, true));
+
+// Казна меняется во время игр, поэтому обновляем её сами, без перезахода в аппку.
+setInterval(() => loadTreasury().catch(() => {}), 15000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) loadTreasury().catch(() => {});
+});
 </script>
 </body>
 </html>
