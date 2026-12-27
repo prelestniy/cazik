@@ -1100,7 +1100,7 @@ async def _request_card(session: AsyncSession, kind: str, rid: int) -> tuple[str
         user = await session.get(User, w.user_id)
         text = (
             f"💸 <b>Заявка на вывод #{w.id}</b>\n"
-            f"👤 {html.escape(fmt_username(user))} (tg: <code>{user.telegram_id}</code>)\n"
+            f"👤 Юз: {html.escape(user.username) if user.username else 'без юза'} (tg: <code>{user.telegram_id}</code>)\n"
             f"💰 Сумма: <b>{fmt_stars(w.amount)}</b>\n"
             f"⭐ VIP: {'да' if user.is_vip else 'нет'}"
         )
