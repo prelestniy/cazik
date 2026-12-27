@@ -14,7 +14,7 @@ from typing import Optional, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, case, update
 
-from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim, Treasury, Promo, PromoRedeem
+from models import User, GameResult, Transaction, Task, UserTask, GameConfig, SystemEvent, Withdrawal, NftClaim, Treasury, Promo, PromoRedeem, AdminGrant
 from config import ADMIN_USERNAMES
 import casino_games as cg
 
@@ -722,13 +722,69 @@ async def decide_withdrawal(session: AsyncSession, wid: int, approve: bool) -> O
     return w
 
 
-async def get_admin_users(session: AsyncSession) -> list[User]:
-    # ДОПУЩЕНИЕ: админы определяются по ADMIN_USERNAMES и должны хотя бы раз открыть бота
-    if not ADMIN_USERNAMES:
+# ═══════════════════════════════════════════════════════
+#  УРОВНИ АДМИНОВ: 1 — выводы, 2 — выводы и NFT, 3 — всё
+#  Владелец (ADMIN_USERNAMES) всегда 3. Остальным уровни выдаёт /admin_grant.
+# ═══════════════════════════════════════════════════════
+LVL_WITHDRAW = 1
+LVL_NFT = 2
+LVL_FULL = 3
+_FULL_ADMINS: set[str] = set()  # кэш уровня 3 из БД, поднимается при старте
+
+
+def is_full_admin(username: Optional[str]) -> bool:
+    u = (username or "").lstrip("@").lower()
+    return bool(u) and (u in ADMIN_USERNAMES or u in _FULL_ADMINS)
+
+
+async def load_admin_grants(session: AsyncSession) -> None:
+    rows = (await session.execute(select(AdminGrant.username)
+                                  .where(AdminGrant.level >= LVL_FULL))).scalars().all()
+    _FULL_ADMINS.clear()
+    _FULL_ADMINS.update(rows)
+
+
+async def admin_level(session: AsyncSession, username: Optional[str]) -> int:
+    u = (username or "").lstrip("@").lower()
+    if not u:
+        return 0
+    if is_full_admin(u):
+        return LVL_FULL
+    lvl = (await session.execute(select(AdminGrant.level)
+                                 .where(AdminGrant.username == u))).scalar_one_or_none()
+    return int(lvl or 0)
+
+
+async def set_admin_level(session: AsyncSession, username: str, level: int) -> None:
+    u = username.lstrip("@").lower()
+    row = (await session.execute(select(AdminGrant).where(AdminGrant.username == u))).scalar_one_or_none()
+    if level <= 0:
+        if row is not None:
+            await session.delete(row)
+    elif row is not None:
+        row.level = level
+    else:
+        session.add(AdminGrant(username=u, level=level))
+    if level >= LVL_FULL:
+        _FULL_ADMINS.add(u)
+    else:
+        _FULL_ADMINS.discard(u)
+
+
+async def admin_grants_list(session: AsyncSession) -> list[tuple[str, int]]:
+    rows = (await session.execute(select(AdminGrant.username, AdminGrant.level)
+                                  .order_by(AdminGrant.username))).all()
+    return [(r.username, r.level) for r in rows]
+
+
+async def get_admin_users(session: AsyncSession, min_level: int = LVL_WITHDRAW) -> list[User]:
+    # ДОПУЩЕНИЕ: админ должен хотя бы раз открыть бота, иначе у нас нет его telegram_id
+    names = set(ADMIN_USERNAMES) | set(_FULL_ADMINS)
+    names |= set((await session.execute(select(AdminGrant.username)
+                                        .where(AdminGrant.level >= min_level))).scalars().all())
+    if not names:
         return []
-    r = await session.execute(
-        select(User).where(func.lower(User.username).in_(ADMIN_USERNAMES))
-    )
+    r = await session.execute(select(User).where(func.lower(User.username).in_(names)))
     return list(r.scalars())
 
 
