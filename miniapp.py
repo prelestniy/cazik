@@ -493,7 +493,9 @@ async def admin_vip(session: AsyncSession, admin_tg: int, admin_username: Option
 
 
 async def admin_treasury(session: AsyncSession) -> dict:
-    return {"balance": await treasury_balance(session)}
+    """Казна = баланс всех игроков вместе (то же, что totalBalance в статистике)."""
+    total = (await session.execute(select(func.coalesce(func.sum(User.balance), 0)))).scalar_one()
+    return {"balance": int(total)}
 
 
 async def admin_deposits(session: AsyncSession, limit: int, offset: int) -> dict:
