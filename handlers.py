@@ -41,6 +41,7 @@ from services import (
     # withdraw
     withdraw_min, cooldown_left, fmt_duration, create_withdrawal,
     decide_withdrawal, get_admin_users,
+    admin_level, set_admin_level, admin_grants_list, is_full_admin, LVL_WITHDRAW, LVL_NFT,
     # free nft
     create_nft_claim, decide_nft_claim, get_nft_claims, nft_state,
 )
@@ -78,7 +79,7 @@ def _login_url(path: str, tg_id: int) -> str:
 
 
 def _is_admin(username: Optional[str]) -> bool:
-    return (username or "").lower() in ADMIN_USERNAMES
+    return is_full_admin(username)
 
 
 async def _safe_edit(cq: CallbackQuery, text: str, **kwargs) -> None:
@@ -1029,7 +1030,7 @@ async def msg_withdraw_amount(message: Message, bot: Bot, db_user: User, state: 
 
 @router.callback_query(F.data.startswith("wd:"))
 async def cb_withdraw_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> None:
-    if not _is_admin(cq.from_user.username):
+    if await admin_level(session, cq.from_user.username) < LVL_WITHDRAW:
         await cq.answer("⛔"); return
     _, action, wid_s = cq.data.split(":")
     approve = action == "approve"
@@ -1081,7 +1082,7 @@ async def _notify_admins(bot: Bot, session: AsyncSession, kind: str, rid: int, t
     """Шлёт карточку всем админам и запоминает каждое сообщение, чтобы потом обновить его у всех.
     Возвращает, сколько админов получили карточку."""
     sent = 0
-    for adm in await get_admin_users(session):
+    for adm in await get_admin_users(session, LVL_WITHDRAW if kind == "withdraw" else LVL_NFT):
         try:
             msg = await bot.send_message(adm.telegram_id, text, parse_mode="HTML", reply_markup=markup)
         except Exception as exc:
@@ -1283,7 +1284,7 @@ async def cb_nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> N
 
 
 async def _nft_decide(cq: CallbackQuery, bot: Bot, session: AsyncSession) -> None:
-    if not _is_admin(cq.from_user.username):
+    if await admin_level(session, cq.from_user.username) < LVL_NFT:
         await cq.answer("⛔"); return
     _, action, cid_s = cq.data.split(":")
     if action not in ("approve", "reject", "deny"):
@@ -1850,3 +1851,29 @@ async def msg_promo_code_admin(message: Message, bot: Bot, state: FSMContext, se
 @router.callback_query()
 async def cb_fallback(cq: CallbackQuery) -> None:
     await cq.answer("❓ Неизвестное действие")
+
+
+@router.message(Command("admin_grant"))
+async def cmd_admin_grant(message: Message, command: CommandObject, session: AsyncSession) -> None:
+    uname = message.from_user.username if message.from_user else None
+    if (uname or "").lower() not in ADMIN_USERNAMES:
+        return  # команда видна только владельцу
+    parts = (command.args or "").split()
+    if not parts:
+        rows = await admin_grants_list(session)
+        body = "\n".join(f"@{u} — уровень {lvl}" for u, lvl in rows) or "Выданных доступов нет."
+        await message.answer(f"👑 <b>Доступы админов</b>\n\n{body}\n\n"
+                             "1 — выводы, 2 — выводы и NFT, 3 — всё", parse_mode="HTML")
+        return
+    if len(parts) != 2 or parts[1] not in ("0", "1", "2", "3"):
+        await message.answer("Формат: <code>/admin_grant @user 1</code>\n"
+                             "1 — выводы, 2 — выводы и NFT, 3 — всё, 0 — забрать доступ")
+        return
+    target = parts[0].lstrip("@").lower()
+    level = int(parts[1])
+    await set_admin_level(session, target, level)
+    await session.commit()
+    if level:
+        await message.answer(f"✅ @{target}: уровень {level}. Карточки придут, если он хотя бы раз запускал бота.")
+    else:
+        await message.answer(f"✅ @{target}: доступ забран")

@@ -204,3 +204,12 @@ class Treasury(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     balance: Mapped[int] = mapped_column(BigInteger, default=0)
     backfilled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AdminGrant(Base):
+    """Доступ админа, выданный владельцем: 1 — выводы, 2 — выводы и NFT.
+    Уровень 3 (всё) держится в кэше: ADMIN_USERNAMES плюс строки этой таблицы с level=3."""
+    __tablename__ = "admin_grants"
+    username: Mapped[str] = mapped_column(String(64), primary_key=True)
+    level: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
