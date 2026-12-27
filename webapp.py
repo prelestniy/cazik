@@ -211,6 +211,15 @@ def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str], n
     async def h_admin_treasury(session, ctx, request, body):
         return await mp.admin_treasury(session)
 
+    async def h_admin_deposits(session, ctx, request, body):
+        q = request.query
+        try:
+            limit = min(max(int(q.get("limit", 20)), 1), 50)
+            offset = max(int(q.get("offset", 0)), 0)
+        except ValueError:
+            raise mp.ApiError(400, "limit и offset должны быть числами")
+        return await mp.admin_deposits(session, limit, offset)
+
     @admin_write
     async def h_admin_treasury_wd(session, ctx, request, body):
         return await mp.admin_treasury_withdraw(session, ctx.actor, ctx.username, body.get("amount"))
@@ -231,6 +240,7 @@ def setup(app: web.Application, *, bot_token: str, admin_usernames: list[str], n
 
     app.router.add_get("/api/admin/stats", ep(h_admin_stats, admin=True, bucket="adm", per_sec=10))
     app.router.add_get("/api/admin/treasury", ep(h_admin_treasury, admin=True, bucket="adm", per_sec=10))
+    app.router.add_get("/api/admin/deposits", ep(h_admin_deposits, admin=True, bucket="adm", per_sec=10))
     app.router.add_post("/api/admin/treasury/withdraw",
                         ep(h_admin_treasury_wd, admin=True, bucket="adm", per_sec=10))
     app.router.add_get("/api/admin/users", ep(h_admin_users, admin=True, bucket="adm", per_sec=10))

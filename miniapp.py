@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import casino_games as cg
 from services import fmt_stars, stars_word
 from config import NFT_CONTACT
-from models import User, GameResult, Withdrawal, NftClaim, GameSession, ApiRequest, AdminLog, Treasury
+from models import User, GameResult, Withdrawal, NftClaim, GameSession, ApiRequest, AdminLog, Treasury, Transaction
 from services import TREASURY_ID, treasury_balance
 from services import (
     WITHDRAW_MIN, WITHDRAW_MIN_VIP, WITHDRAW_COOLDOWN, VIP_MULT,
@@ -494,6 +494,32 @@ async def admin_vip(session: AsyncSession, admin_tg: int, admin_username: Option
 
 async def admin_treasury(session: AsyncSession) -> dict:
     return {"balance": await treasury_balance(session)}
+
+
+async def admin_deposits(session: AsyncSession, limit: int, offset: int) -> dict:
+    """Реальные пополнения: транзакции PURCHASE (оплата звёздами). Бонусы, промо и ручные выдачи сюда не входят."""
+    purchase = Transaction.type == "PURCHASE"
+    total = (await session.execute(select(func.coalesce(func.sum(Transaction.amount), 0))
+                                   .where(purchase))).scalar_one()
+    per_user = (select(Transaction.user_id.label("uid"),
+                       func.sum(Transaction.amount).label("total"),
+                       func.count(Transaction.id).label("cnt"))
+                .where(purchase).group_by(Transaction.user_id))
+    players = (await session.execute(select(func.count()).select_from(per_user.subquery()))).scalar_one()
+    rows = (await session.execute(per_user.order_by(func.sum(Transaction.amount).desc(), Transaction.user_id)
+                                  .limit(limit).offset(offset))).all()
+    ids = [r.uid for r in rows]
+    users = {}
+    if ids:
+        users = {u.id: u for u in (await session.execute(select(User).where(User.id.in_(ids)))).scalars().all()}
+    items = []
+    for r in rows:
+        u = users.get(r.uid)
+        if u is None:
+            continue
+        items.append({"id": u.id, "name": f"{u.first_name} {u.last_name or ''}".strip(),
+                      "username": u.username, "total": int(r.total), "count": int(r.cnt)})
+    return {"total": int(total), "players": int(players), "items": items}
 
 
 async def admin_treasury_withdraw(session: AsyncSession, admin_tg: int, admin_username: Optional[str],
