@@ -1349,7 +1349,10 @@ function getInitData() {
   const fromSdk = window.Telegram?.WebApp?.initData || "";
   if (fromSdk) return fromSdk;
   try {
-    return new URLSearchParams(location.hash.replace(/^#/, "")).get("tgWebAppData") || "";
+    const fromHash = new URLSearchParams(location.hash.replace(/^#/, "")).get("tgWebAppData");
+    if (fromHash) return fromHash;
+    // Некоторые клиенты (например, desktop) кладут initData в query-строку, а не во фрагмент.
+    return new URLSearchParams(location.search).get("tgWebAppData") || "";
   } catch (_) {
     return "";
   }
