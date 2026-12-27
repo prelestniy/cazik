@@ -36,7 +36,7 @@ GAME_TYPES = {
     "roulette": "ROULETTE", "joker": "JOKER", "blackjack": "BLACKJACK", "wheel": "WHEEL",
 }
 MINI_SLOT_SYMS = ["7", "BAR", "GRAPE", "LEMON"]   # те же символы, что на барабанах мини-аппа
-MINE_OPTIONS = {1, 3, 5, 10, 15, 20}
+MINE_OPTIONS = {3, 5, 10, 15, 20}
 
 
 class ApiError(Exception):
@@ -252,7 +252,7 @@ async def _mines(session: AsyncSession, user: User, action: str, bet_raw: Any, p
         bet = _bet(bet_raw, NEW_MIN_BET, user.balance)
         count = _int(params.get("count", 3), "мины", 1, 20)
         if count not in MINE_OPTIONS:
-            raise ApiError(400, "Количество мин: 1, 3, 5, 10, 15 или 20")
+            raise ApiError(400, "Количество мин: 3, 5, 10, 15 или 20")
         mines = _rng.sample(range(cg.MINES_SIZE), count)
         # doom: проигрышный раунд — первый клик попадает на мину (см. open ниже)
         session.add(GameSession(user_id=user.id, game="mines", bet=bet,

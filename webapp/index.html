@@ -1926,7 +1926,7 @@ function minesMult(k, count = CFG.mines.count) {
 }
 let minesRun = null;
 let minesPick = 3;                       // выбранное количество мин
-const MINE_OPTS = [1, 3, 5, 10, 15, 20];
+const MINE_OPTS = [3, 5, 10, 15, 20];
 const fmtMult = x => (x >= 1000 ? fmt(x) : x.toFixed(2));
 function mineHint(c) {
   const safe = CFG.mines.size - c;
